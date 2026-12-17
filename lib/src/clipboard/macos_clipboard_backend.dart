@@ -149,88 +149,146 @@ try {
     return _readImage();
   }
 
+  Future<bool> _runSetPasteboardJxa({
+    required String pngPath,
+    String? tiffPath,
+    String? svgPath,
+  }) async {
+    String escape(String v) =>
+        v.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
+    final png = escape(pngPath);
+    final tiff = tiffPath == null ? '' : escape(tiffPath);
+    final svg = svgPath == null ? '' : escape(svgPath);
+    final script =
+        '''
+ObjC.import('AppKit');
+function isNil(x) {
+  if (!x) return true;
+  try {
+    var n = x.isNil;
+    if (typeof n === 'function') return !!n.call(x);
+    if (typeof n === 'boolean') return n;
+  } catch (e) {}
+  return false;
+}
+function call0(o, name) {
+  var v = o[name];
+  return typeof v === 'function' ? v.call(o) : v;
+}
+try {
+  var pb = \$.NSPasteboard.generalPasteboard;
+  var wrote = false;
+  var tiffPath = '$tiff';
+  if (tiffPath.length > 0) {
+    var tiffData = \$.NSData.dataWithContentsOfFile(tiffPath);
+    if (!isNil(tiffData)) {
+      call0(pb, 'clearContents');
+      pb.setDataForType(tiffData, 'public.tiff');
+      wrote = true;
+    }
+  }
+  var pngPath = '$png';
+  if (pngPath.length > 0) {
+    var pngData = \$.NSData.dataWithContentsOfFile(pngPath);
+    if (!isNil(pngData)) {
+      if (!wrote) call0(pb, 'clearContents');
+      pb.setDataForType(pngData, 'public.png');
+      wrote = true;
+    }
+  }
+  var svgPath = '$svg';
+  if (svgPath.length > 0) {
+    var svgData = \$.NSData.dataWithContentsOfFile(svgPath);
+    if (!isNil(svgData)) {
+      if (!wrote) call0(pb, 'clearContents');
+      pb.setDataForType(svgData, 'public.svg-image');
+      wrote = true;
+    }
+  }
+  var verify = pb.dataForType('public.tiff');
+  if (isNil(verify)) verify = pb.dataForType('public.png');
+  if (isNil(verify)) verify = pb.dataForType('public.svg-image');
+  JSON.stringify({ok: wrote && !isNil(verify)});
+} catch (e) {
+  JSON.stringify({ok: false, error: String(e)});
+}
+''';
+    final r = await Process.run('osascript', [
+      '-l',
+      'JavaScript',
+      '-e',
+      script,
+    ]);
+    final out = r.stdout is String ? (r.stdout as String).trim() : '';
+    if (r.exitCode != 0 || !out.contains('"ok":true')) {
+      stderr.writeln(
+        '[hyperconnect] macOS pasteboard JXA write failed: exit=${r.exitCode} out=$out err=${r.stderr}',
+      );
+      return false;
+    }
+    return true;
+  }
+
+  Future<bool> _runSetPasteboardAppleScript(String path, String asType) async {
+    final escaped = path.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+    final script =
+        'set the clipboard to (read (POSIX file "$escaped") as «class $asType»)';
+    final r = await Process.run('osascript', ['-e', script]);
+    return r.exitCode == 0;
+  }
+
   @override
   Future<void> writeImage(String fileName, String mime, Uint8List bytes) async {
     final tempDir = await Directory.systemTemp.createTemp('hc-clip-');
-    String? tempPath;
+    String? pngPath;
+    String? tiffPath;
+    String? svgPath;
     try {
       final decoded = img.decodeImage(bytes);
       final isSvg =
           mime == 'image/svg+xml' || fileName.toLowerCase().endsWith('.svg');
       if (decoded != null) {
-        final pngBytes = img.encodePng(decoded);
-        tempPath = '${tempDir.path}/clip.png';
-        await File(tempPath).writeAsBytes(pngBytes);
+        pngPath = '${tempDir.path}/clip.png';
+        await File(pngPath).writeAsBytes(img.encodePng(decoded));
+        // Best effort TIFF conversion for apps that only paste TIFF images.
+        tiffPath = '${tempDir.path}/clip.tiff';
+        try {
+          final sips = await Process.run('sips', [
+            '-s',
+            'format',
+            'tiff',
+            pngPath,
+            '--out',
+            tiffPath,
+          ]);
+          if (sips.exitCode != 0 || !await File(tiffPath).exists()) {
+            tiffPath = null;
+          }
+        } catch (_) {
+          tiffPath = null;
+        }
       } else if (isSvg) {
-        tempPath = '${tempDir.path}/clip.svg';
-        await File(tempPath).writeAsBytes(bytes);
+        svgPath = '${tempDir.path}/clip.svg';
+        await File(svgPath).writeAsBytes(bytes);
       } else {
         throw UnsupportedError('unsupported image format: $mime');
       }
-      final escaped = tempPath.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
-      final script = isSvg
-          ? '''
-ObjC.import('AppKit');
-function isNil(x) {
-  if (!x) return true;
-  try {
-    var n = x.isNil;
-    if (typeof n === 'function') return !!n.call(x);
-    if (typeof n === 'boolean') return n;
-  } catch (e) {}
-  return false;
-}
-function call0(o, name) {
-  var v = o[name];
-  return typeof v === 'function' ? v.call(o) : v;
-}
-try {
-  var path = '$escaped';
-  var data = \$.NSData.dataWithContentsOfFile(path);
-  if (isNil(data)) throw new Error('read failed');
-  var pb = \$.NSPasteboard.generalPasteboard;
-  call0(pb, 'clearContents');
-  pb.setDataForType(data, 'public.svg-image');
-  JSON.stringify({ok: true});
-} catch (e) { JSON.stringify({ok: false}); }
-'''
-          : '''
-ObjC.import('AppKit');
-function isNil(x) {
-  if (!x) return true;
-  try {
-    var n = x.isNil;
-    if (typeof n === 'function') return !!n.call(x);
-    if (typeof n === 'boolean') return n;
-  } catch (e) {}
-  return false;
-}
-function call0(o, name) {
-  var v = o[name];
-  return typeof v === 'function' ? v.call(o) : v;
-}
-try {
-  var path = '$escaped';
-  var data = \$.NSData.dataWithContentsOfFile(path);
-  if (isNil(data)) throw new Error('read failed');
-  var rep = \$.NSBitmapImageRep.imageRepWithData(data);
-  if (isNil(rep)) throw new Error('decode failed');
-  var tiff = rep.representationUsingTypeProperties(0, \$({}));
-  var pb = \$.NSPasteboard.generalPasteboard;
-  call0(pb, 'clearContents');
-  pb.setDataForType(data, 'public.png');
-  if (!isNil(tiff)) pb.setDataForType(tiff, 'public.tiff');
-  JSON.stringify({ok: true});
-} catch (e) { JSON.stringify({ok: false}); }
-''';
-      final r = await Process.run('osascript', [
-        '-l',
-        'JavaScript',
-        '-e',
-        script,
-      ]);
-      if (r.exitCode != 0) {
-        throw StateError('osascript writeImage failed: ${r.stderr}');
+      var ok = await _runSetPasteboardJxa(
+        pngPath: pngPath ?? '',
+        tiffPath: tiffPath,
+        svgPath: svgPath,
+      );
+      if (!ok && pngPath != null) {
+        // Legacy fallback for older macOS versions.
+        ok = await _runSetPasteboardAppleScript(pngPath, 'PNGf');
+        if (!ok) {
+          stderr.writeln(
+            '[hyperconnect] macOS pasteboard AppleScript fallback failed',
+          );
+        }
+      }
+      if (!ok) {
+        throw StateError('macOS clipboard image write failed');
       }
     } finally {
       try {

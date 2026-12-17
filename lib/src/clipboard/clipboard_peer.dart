@@ -25,7 +25,8 @@ class ClipboardPeerService {
   final List<int> _key;
   final String deviceName;
   final void Function(String text) onRemoteText;
-  final void Function(String fileName, String mime, Uint8List bytes)? onRemoteImage;
+  final void Function(String fileName, String mime, Uint8List bytes)?
+  onRemoteImage;
   final int port;
   RawDatagramSocket? _socket;
   StreamSubscription<RawSocketEvent>? _sub;
@@ -105,7 +106,10 @@ class ClipboardPeerService {
       } catch (_) {}
       // Periodic hello helps peers know we exist, but clipboard packets are
       // broadcast directly without requiring discovery first.
-      _announceTimer = Timer.periodic(const Duration(seconds: 15), (_) => _sendHello());
+      _announceTimer = Timer.periodic(
+        const Duration(seconds: 15),
+        (_) => _sendHello(),
+      );
       _sendHello();
     } catch (_) {
       _socket = null;
@@ -125,12 +129,7 @@ class ClipboardPeerService {
   }
 
   void _sendHello() {
-    _sendPacket({
-      'hc': 1,
-      't': 'hello',
-      'from': peerId,
-      'name': deviceName,
-    });
+    _sendPacket({'hc': 1, 't': 'hello', 'from': peerId, 'name': deviceName});
   }
 
   void broadcastText(String text) {
@@ -187,6 +186,9 @@ class ClipboardPeerService {
       _remember(msgId);
       final host = _lastSourceAddress;
       if (host != null) {
+        stderr.writeln(
+          '[hyperconnect] clipboard image offer ${msg['fileName']} from $host:$port',
+        );
         unawaited(_fetchImage(host, port, msgId));
       }
       return;
@@ -226,7 +228,11 @@ class ClipboardPeerService {
   Map<String, dynamic>? _openJson(List<int> frame) {
     if (frame.length < 28) return null;
     try {
-      final plain = aesGcmDecrypt(_key, frame.sublist(0, 12), frame.sublist(12));
+      final plain = aesGcmDecrypt(
+        _key,
+        frame.sublist(0, 12),
+        frame.sublist(12),
+      );
       final decoded = jsonDecode(utf8.decode(plain));
       if (decoded is Map<String, dynamic>) return decoded;
     } catch (_) {}
@@ -239,8 +245,13 @@ class ClipboardPeerService {
       await for (final chunk in stream.timeout(const Duration(seconds: 30))) {
         buffer.addAll(chunk);
         if (buffer.length < 4) continue;
-        final len = (buffer[0] << 24) | (buffer[1] << 16) | (buffer[2] << 8) | buffer[3];
-        if (len < 28 || len > clipboardPeerMaxImageBytes + 1024 * 1024) return null;
+        final len =
+            (buffer[0] << 24) |
+            (buffer[1] << 16) |
+            (buffer[2] << 8) |
+            buffer[3];
+        if (len < 28 || len > clipboardPeerMaxImageBytes + 1024 * 1024)
+          return null;
         if (buffer.length >= 4 + len) {
           return Uint8List.fromList(buffer.sublist(4, 4 + len));
         }
@@ -251,9 +262,16 @@ class ClipboardPeerService {
 
   void broadcastImage(String fileName, String mime, Uint8List bytes) {
     final tcpPort = _tcpPort;
-    if (tcpPort == null || bytes.isEmpty || bytes.length > clipboardPeerMaxImageBytes) return;
+    if (tcpPort == null ||
+        bytes.isEmpty ||
+        bytes.length > clipboardPeerMaxImageBytes)
+      return;
     final msgId = hexLower(randomBytes(12));
-    _imageOffers[msgId] = _PeerImageOffer(fileName, mime, Uint8List.fromList(bytes));
+    _imageOffers[msgId] = _PeerImageOffer(
+      fileName,
+      mime,
+      Uint8List.fromList(bytes),
+    );
     _imageOfferOrder.add(msgId);
     while (_imageOfferOrder.length > 8) {
       _imageOffers.remove(_imageOfferOrder.removeAt(0));
@@ -278,7 +296,11 @@ class ClipboardPeerService {
   Future<void> _fetchImage(String host, int port, String msgId) async {
     Socket? socket;
     try {
-      socket = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
+      socket = await Socket.connect(
+        host,
+        port,
+        timeout: const Duration(seconds: 5),
+      );
       socket.add(_sealJson({'hc': 1, 't': 'get', 'msg': msgId}));
       await socket.flush();
       final frame = await _readFrame(socket);
@@ -292,8 +314,10 @@ class ClipboardPeerService {
       final bytes = base64.decode(data);
       if (bytes.isEmpty || bytes.length > clipboardPeerMaxImageBytes) return;
       onRemoteImage?.call(fileName, mime, Uint8List.fromList(bytes));
-    } catch (_) {
-      // Ignore unreachable peer.
+    } catch (e) {
+      stderr.writeln(
+        '[hyperconnect] clipboard image fetch from $host:$port failed: $e',
+      );
     } finally {
       try {
         socket?.destroy();
