@@ -386,7 +386,7 @@ class ShareSender {
     final dataKey = _dataKey;
     if (tcp != null && dataKey != null) {
       var wrote = false;
-      for (var i = 0; i < 64; i++) {
+      for (var i = 0; i < 32; i++) {
         if (_pending == null) {
           final stream = _streams
               .where((s) => s.requested && !s.finished)

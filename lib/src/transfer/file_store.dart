@@ -98,16 +98,24 @@ typedef _LinkNative = Int32 Function(Pointer<Utf8>, Pointer<Utf8>);
 typedef _LinkDart = int Function(Pointer<Utf8>, Pointer<Utf8>);
 
 typedef _CreateHardLinkNative = Int32 Function(
-    Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>);
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  Pointer<Void>,
+);
 typedef _CreateHardLinkDart = int Function(
-    Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>);
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  Pointer<Void>,
+);
 
 /// Atomic no-overwrite publication via hard link. Returns false if destination exists.
 bool hardLinkFile(String existingPath, String newPath) {
   if (Platform.isWindows) {
     final kernel32 = DynamicLibrary.open('kernel32.dll');
-    final create = kernel32.lookupFunction<_CreateHardLinkNative, _CreateHardLinkDart>(
-        'CreateHardLinkW');
+    final create = kernel32
+        .lookupFunction<_CreateHardLinkNative, _CreateHardLinkDart>(
+          'CreateHardLinkW',
+        );
     final to = newPath.toNativeUtf16();
     final from = existingPath.toNativeUtf16();
     try {
@@ -149,7 +157,9 @@ class IncomingFile {
   final int expected;
   int _received = 0;
   final _DigestSink _digestSink = _DigestSink();
-  late final ByteConversionSink _hashInput;
+  ByteConversionSink? _hashInput;
+  final BytesBuilder _writeBuffer = BytesBuilder(copy: false);
+  static const int _flushThreshold = 512 * 1024;
   bool _committed = false;
 
   IncomingFile._({
@@ -158,11 +168,19 @@ class IncomingFile {
     required this.temporary,
     required RandomAccessFile file,
     required this.expected,
+    required bool hashBytes,
   }) : _file = file {
-    _hashInput = crypto.sha256.startChunkedConversion(_digestSink);
+    _hashInput = hashBytes
+        ? crypto.sha256.startChunkedConversion(_digestSink)
+        : null;
   }
 
-  static Future<IncomingFile> create(String directory, String name, int expected) async {
+  static Future<IncomingFile> create(
+    String directory,
+    String name,
+    int expected, {
+    bool hashBytes = true,
+  }) async {
     if (!validName(name)) {
       throw const FormatException('Unsafe incoming filename');
     }
@@ -175,9 +193,15 @@ class IncomingFile {
     }
     final type = await FileSystemEntity.type(directory, followLinks: false);
     if (type != FileSystemEntityType.directory) {
-      throw FileSystemException('Receive location must be a real directory', directory);
+      throw FileSystemException(
+        'Receive location must be a real directory',
+        directory,
+      );
     }
-    final temporary = p.join(directory, '.clip-incoming-${hexLower(randomBytes(8))}');
+    final temporary = p.join(
+      directory,
+      '.clip-incoming-${hexLower(randomBytes(8))}',
+    );
     final tempFile = File(temporary);
     await tempFile.create(exclusive: true);
     if (!Platform.isWindows) {
@@ -192,10 +216,19 @@ class IncomingFile {
       temporary: temporary,
       file: raf,
       expected: expected,
+      hashBytes: hashBytes,
     );
   }
 
   int get received => _received;
+
+  Future<void> _flushBuffer() async {
+    if (_writeBuffer.isEmpty) return;
+    final file = _file;
+    if (file == null) throw StateError('incoming file closed');
+    final bytes = _writeBuffer.takeBytes();
+    await file.writeFrom(bytes);
+  }
 
   Future<void> write(List<int> bytes) async {
     final file = _file;
@@ -204,22 +237,35 @@ class IncomingFile {
     if (next > expected) {
       throw const FormatException('Incoming file exceeds advertised length');
     }
-    await file.writeFrom(bytes);
-    _hashInput.add(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
     _received = next;
+    if (bytes.isEmpty) return;
+    _hashInput?.add(bytes is Uint8List ? bytes : Uint8List.fromList(bytes));
+    _writeBuffer.add(bytes);
+    if (_writeBuffer.length >= _flushThreshold) {
+      await _flushBuffer();
+    }
   }
 
   Future<String> commit({List<int>? expectedSha256}) async {
     if (_received != expected) {
       throw const FormatException('Incoming file is incomplete');
     }
-    _hashInput.close();
-    final digest = _digestSink.value!.bytes;
-    if (expectedSha256 != null && !constantTimeEquals(digest, expectedSha256)) {
-      throw const FormatException('Incoming file checksum mismatch');
-    }
     final file = _file;
     if (file == null) throw StateError('incoming file closed');
+    await _flushBuffer();
+    final hashInput = _hashInput;
+    if (hashInput != null) {
+      hashInput.close();
+      _hashInput = null;
+      if (expectedSha256 != null) {
+        final digest = _digestSink.value!.bytes;
+        if (!constantTimeEquals(digest, expectedSha256)) {
+          throw const FormatException('Incoming file checksum mismatch');
+        }
+      }
+    } else if (expectedSha256 != null) {
+      throw const FormatException('Incoming file checksum unavailable');
+    }
     await file.flush();
     await file.close();
     _file = null;
@@ -242,6 +288,7 @@ class IncomingFile {
   Future<void> abort() async {
     if (_committed) return;
     _committed = true;
+    _writeBuffer.clear();
     try {
       await _file?.close();
     } catch (_) {}

@@ -19,7 +19,8 @@ int fileRecordSize(Uint8List header) {
     throw const FormatException('Unsupported file TCP header');
   }
   for (var i = 0; i < 6; i++) {
-    if (header[i] != 0) throw const FormatException('Unsupported file TCP header');
+    if (header[i] != 0)
+      throw const FormatException('Unsupported file TCP header');
   }
   final length = readU32be(header, 6);
   if (length < 28 || length > fileStreamMaxRecord) {
@@ -29,7 +30,9 @@ int fileRecordSize(Uint8List header) {
 }
 
 FileStreamChunk openFileRecord(List<int> key16, List<int> rawRecord) {
-  final record = rawRecord is Uint8List ? rawRecord : Uint8List.fromList(rawRecord);
+  final record = rawRecord is Uint8List
+      ? rawRecord
+      : Uint8List.fromList(rawRecord);
   if (fileRecordSize(record) != record.length) {
     throw const FormatException('Incomplete file TCP record');
   }
@@ -76,10 +79,19 @@ FileStreamChunk openFileRecord(List<int> key16, List<int> rawRecord) {
   if (offset > maxFileSize || length != dataSize || length > 2 * 1024 * 1024) {
     throw const FormatException('File stream length or offset mismatch');
   }
-  return FileStreamChunk(stream, offset, Uint8List.sublistView(plain, 0, dataSize));
+  return FileStreamChunk(
+    stream,
+    offset,
+    Uint8List.sublistView(plain, 0, dataSize),
+  );
 }
 
-Uint8List sealFileRecord(List<int> key16, int stream, int offset, List<int> data) {
+Uint8List sealFileRecord(
+  List<int> key16,
+  int stream,
+  int offset,
+  List<int> data,
+) {
   if (data.length > 2 * 1024 * 1024) {
     throw const FormatException('Oversized outgoing file record');
   }
@@ -118,7 +130,12 @@ class FileStreamReceiver {
     String name,
     int size,
   ) async {
-    final file = await IncomingFile.create(directory, name, size);
+    final file = await IncomingFile.create(
+      directory,
+      name,
+      size,
+      hashBytes: false,
+    );
     return FileStreamReceiver._(stream, name, size, file);
   }
 

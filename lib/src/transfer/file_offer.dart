@@ -44,6 +44,9 @@ String shareMimeForName(String name) {
   };
 }
 
+const int shareChunkSize = 128 * 1024;
+const int _shareCheckInterval = 4 * 1024 * 1024;
+
 class ShareSource {
   final String path;
   final RandomAccessFile raf;
@@ -51,6 +54,8 @@ class ShareSource {
   final String name;
   final int size;
   final String mime;
+  int _position = 0;
+  int _nextCheck = 0;
 
   ShareSource({
     required this.path,
@@ -69,16 +74,34 @@ class ShareSource {
   }
 
   Future<Uint8List> read(int offset) async {
-    await check();
     if (offset < 0 || offset > size) {
       throw const FormatException('Invalid read offset');
     }
-    final want = (size - offset) > 16384 ? 16384 : (size - offset);
-    final bytes = await readAt(raf, offset, want);
+    if (offset >= _nextCheck) {
+      await check();
+      _nextCheck = offset + _shareCheckInterval;
+    }
+    final remaining = size - offset;
+    if (remaining == 0) {
+      await check();
+      return Uint8List(0);
+    }
+    final want = remaining > shareChunkSize ? shareChunkSize : remaining;
+    if (_position != offset) {
+      await raf.setPosition(offset);
+      _position = offset;
+    }
+    final chunks = BytesBuilder(copy: false);
+    while (chunks.length < want) {
+      final part = await raf.read(want - chunks.length);
+      if (part.isEmpty) break;
+      chunks.add(part);
+    }
+    final bytes = chunks.toBytes();
     if (bytes.length != want) {
       throw const FormatException('Source file truncated');
     }
-    await check();
+    _position = offset + bytes.length;
     return bytes;
   }
 }

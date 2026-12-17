@@ -54,6 +54,7 @@ class SessionTimings {
   final Duration clipboardScan;
   final Duration shareScan;
   final Duration tick;
+  final Duration activeTick;
 
   const SessionTimings({
     this.authTimeout = const Duration(seconds: 20),
@@ -63,6 +64,7 @@ class SessionTimings {
     this.clipboardScan = const Duration(milliseconds: 350),
     this.shareScan = const Duration(milliseconds: 100),
     this.tick = const Duration(milliseconds: 20),
+    this.activeTick = const Duration(milliseconds: 2),
   });
 }
 
@@ -239,7 +241,11 @@ class LyraSession {
       while (!_stopped && _fatalError == null) {
         await _pump();
         if (_stopped) break;
-        await Future<void>.delayed(timings.tick);
+        final transferActive =
+            _sender != null || (_portProbe != null && !_portProbe!.completed());
+        await Future<void>.delayed(
+          transferActive ? timings.activeTick : timings.tick,
+        );
       }
       if (_fatalError != null) {
         throw _fatalError!;
