@@ -1,0 +1,240 @@
+# HyperConnect Flutter（小米互联服务 Linux 核心能力的 Flutter/Dart 重实现）
+
+本项目在 Flutter（Linux 桌面）+ 纯 Dart 核心中重新实现了参考项目
+[Noah0932/hyperconnect-linux](https://github.com/Noah0932/hyperconnect-linux)
+Rust 守护进程 `mi-continuity-linux` 的部分核心能力，协议常量、帧格式和超时语义与参考实现对齐。
+
+> **许可说明**：参考仓库采用 `All Rights Reserved + PolyForm Strict 1.0.0`，禁止未经授权的修改/衍生/分发。
+> 本项目是独立编写的 Dart 实现，仅用于个人学习、研究与本地实验；对外分发、商用或二次发布前请自行联系原作者取得授权。
+> “小米 / HyperOS / HyperConnect” 等商标与官方客户端知识产权归小米公司所有，本项目与小米无官方关联。
+
+## 已实现功能
+
+| 模块 | 说明 |
+|---|---|
+| 账号与设备证书 | 小米账号 `passToken → miconnect serviceToken` 登录、**扫码登录**（`longPolling/loginUrl` 获取二维码 → 长轮询扫码确认 → `passToken`/`ssecurity`/`location` → STS `clientSign` 换取 `serviceToken` → 自动申请证书）、加密 API 请求（AES-256-GCM + SHA-256 签名）、P-256 设备密钥/CSR 生成、`lv2-cert.pem` / `device-cert.pem` 证书申请、会话缓存与原子持久化（0600） |
+| 局域网设备发现 | 手写 DNS/mDNS 编解码（压缩指针、PTR/SRV/TXT/A、单题 QDCOUNT=1、QU 0x8001 单播探测）、`_lyra-mdns._udp` AppData 解析、`_adb-tls-connect/_pairing` SRV 发现、多网卡过滤（loopback / 169.254/16 / 198.18/15 / TUN）、20s/30s TTL、`last-endpoints.json` 缓存与回退 |
+| 小米互传 | `miLyraShareTransfer` 完整链路：Lyra 握手后的 file channel 协商、Express/SDK TLV 帧、manifest/accept/stream offer/stream begin/result/completion、KCP 事件通道（conv 0x12345678）、独立 TCP 数据通道（AES-128-GCM 记录 + TLV footer）、流式落盘（临时文件 + 校验 + hardlink 原子发布 + 重名处理）、双向互传与进度/取消/拒绝状态机 |
+| 跨设备剪贴板 | `message_center` 文本/文件公告编解码（≤3072 字节文本、图片/文件公告、序列号 1..127 轮转）、`clipboard_files` Offer（元数据/文件请求响应、图片快照、指纹复检、16KiB 分块）、350ms 轮询、摘要去重、回环抑制；支持文本、RGBA 图片（PNG 编码）、X11 文件 URI 列表；**KDE Wayland 通过 Klipper D-Bus (`org.kde.klipper.klipper`) 读写剪贴板**，避免后台 GTK/XWayland 读到旧内容或无法写入；**PC↔PC 剪贴板同步**：同一小米账号下的多个桌面实例通过 LAN（UDP 45654 广播/组播 239.255.77.88）直接互传文本，AES-256-GCM 密钥由账号 `lv2-cert.pem` 派生，任一节点（PC 或手机）复制文本后其余节点自动同步 |
+| 应用内配对 | ADB 工具解析、`adb devices` / `adb mdns services` 解析、`adb pair`、`adb connect`、遗留端口 5555 回退、5s 配对轮询、IP/端口校验、配对提示（candidateIps / pairingAddrs / adbReady）、手动 IP 单播探测 |
+| 断连检测与状态细分 | Lyra 20s 认证超时、4s KCP ping、10s 无活动/6s 未确认断连、mDNS 20s / ADB 30s TTL、会话 2s→20s 指数退避、设备列表按 id 去重排序、`adbReady` 全局/IP 细分、`connectionState` / `adbState` / `statusLabel` / capabilities |
+| RPC 接口面 | Unix Socket JSON-RPC 2.0（4 字节大端长度帧，16MiB 上限，0600 权限，多客户端，事件广播）：账号、设备、互传、剪贴板、配对、设置与系统状态 |
+
+**不包含**（范围外）：scrcpy 妙享桌面/最近应用投屏、画质档案、云服务/小爱/米家界面、Windows 专有模块、原版 Electron 客户端契约兼容。
+
+## 目录结构
+
+```text
+hyperconnect_flutter/
+├─ lib/
+│  ├─ main.dart                       # 极简 Flutter 状态/操作页
+│  └─ src/
+│     ├─ runtime.dart                 # AppRuntime 组装/生命周期/事件
+│     ├─ core/                        # bytes, wire(varint 字段), tlv, der/x509, crypto, png,
+│     │                               # private_store, http_client, paths, address
+│     ├─ account/                     # account_client + account_manager
+│     ├─ discovery/                   # advertisement, dns_codec, mdns_browser, endpoint_cache, interfaces(FFI)
+│     ├─ lyra/                        # negotiation_transport, kcp, handshake, networking, session,
+│     │                               # session_manager, udp
+│     ├─ transfer/                    # file_protocol, file_store, file_transport, file_stream,
+│     │                               # file_channel(FileReceiver), file_offer, share_queue, share_sender
+│     ├─ clipboard/                   # message_center, clipboard_files, clipboard_manager,
+│     │                               # clipboard_backend(Memory/Process), gtk_clipboard_backend
+│     ├─ pairing/                     # adb.dart（解析 + AdbService）
+│     ├─ devices/                     # device_registry.dart
+│     └─ rpc/                         # rpc_server, rpc_router, rpc_client
+├─ bin/hyperconnect_daemon.dart       # 无头守护进程入口
+├─ linux/runner/my_application.cc     # GTK 剪贴板 MethodChannel（hyperconnect_flutter/clipboard）
+└─ test/                              # 65 个单元/集成测试（见下）
+```
+
+## RPC 接口
+
+- Socket 默认路径：`$XDG_RUNTIME_DIR/hyperconnect-flutter.sock`，否则 `/tmp/hyperconnect-flutter-<uid>.sock`（可用 `--socket` / `HYPERCONNECT_SOCKET` 覆盖）。
+- 帧格式：`[4 字节大端长度][UTF-8 JSON]`，`{"jsonrpc":"2.0","id":...,"method":"...","params":{...}}`。
+- 错误码：`-32601` 方法不存在、`-32602` 参数错误、`-32000` 运行时/功能失败。
+
+### 方法
+
+| 方法 | 参数 | 结果 |
+|---|---|---|
+| `system.ping` | — | `{ok:true}` |
+| `system.getStatus` | — | `{platform,hostVersion,protocolVersion,dataDir,receiveDirectory,socketPath,account,clipboard,supervisor,devicesCount}` |
+| `account.getStatus` | — | `{loggedIn,userId,cUserId,displayName,tokenAvailable(=certsReady),certsReady,certsError,nickName,hasPassToken}` |
+| `account.sync` | `{loggedIn:bool,userId?,cUserId?,passToken?,nickName?}` | `{accepted:true,...accountStatus}`；`certsError` 给出失败原因 |
+| `account.logout` | — | accountStatus |
+| `account.refreshCertificates` | — | accountStatus |
+| `account.qrStart` | — | `{sessionId,qrImageBase64,mime:"image/png",loginUrl,timeoutSeconds,tips}`（二维码图片 PNG 的 base64） |
+| `account.qrPoll` | `{sessionId}` | `{status:"pending"}` / `{status:"confirmed",account}` / `{status:"expired"}` / `{status:"cancelled"}` / `{status:"error",message}`；单次调用最多长轮询约 10s |
+| `account.qrCancel` | `{sessionId}` | `{accepted:true}` |
+| `device.list` | — | `{devices:[Device]}` |
+| `device.select` | `{deviceId}` | `{accepted:bool,reason?}` |
+| `device.remove` | `{deviceId}` | `{accepted:true}` |
+| `device.refreshDiscovery` | — | `{accepted:true}` |
+| `device.probe` | `{ip}` | `{accepted:true}`（加入手动单播探测并刷新 mDNS） |
+| `transfer.send` | `{deviceId,filePaths:[string]}` | `{accepted:true,operationId:"ft-linux-<ms>-<seq>"}` |
+| `transfer.cancel` | `{operationId?}` | `{accepted:bool,operationId?,reason?}` |
+| `transfer.getStatus` | — | `{running:false,status:"idle",progress:0}` 或 `{running:true,status,progress,operationId}` |
+| `clipboard.getState` | — | `{enabled,backend,changeSeq,lastEvent}` |
+| `clipboard.readLocal` | — | `{text,files,hasImage,backend}`（读取当前本机剪贴板，用于诊断） |
+| `clipboard.writeLocal` | `{text}` | `{accepted:true}` |
+| `clipboard.setEnabled` | `{enabled:bool}` | clipboardState |
+| `pairing.getHints` | — | `{candidateIps:[string],pairingAddrs:[string],adbReady:bool}` |
+| `pairing.submit` | `{target:string,pairCode?:string}` | `{accepted,ok,adbReady,message,devicesCount}` |
+| `settings.get` | — | `{receiveDirectory,mitalkId,clipboardEnabled,dataDir}` |
+| `settings.set` | `{key,value}` | `{accepted:bool,reason?}`；支持 `receiveDirectory`/`downloadPath`、`mitalkId`、`clipboardEnabled` |
+
+`Device` 字段：`id, name, type(phone/pad/pc), addr, online, adbReady, adbState(ready/unpaired), selected, sameAccount, interconnectEligible, connectionState(connected/offline), statusLabel, modelCode, modelName, marketName, capabilities{fileTransfer,clipboard,sharedDesktop:false,...}`。
+
+### 事件（通知）
+
+`account.statusChanged`、`device.listChanged`、`device.presence`、`service.presence`、`transfer.progress`、
+`clipboard.stateChanged`、`pairing.result`、`transport.restored`。
+
+`transfer.progress` 字段：`operationId, deviceId, direction(send/receive), status(pending/waitingPeerConfirm/running/completed/failed/cancelled/rejected), progress, currentSize, totalSize, fileCount, fileName?, savePath?, error?`。
+
+## 使用方式
+
+### 环境准备
+
+- Flutter SDK（本项目在 Flutter 3.50.3 / Dart 3.14.3 下开发）。
+- 如需构建 Linux 桌面 App：`cmake`、`ninja-build`、`clang`、GTK3 开发包（`gtk+-3.0`）。
+- 网络受限环境可设置 `FLUTTER_STORAGE_BASE_URL` / `PUB_HOSTED_URL` 镜像后执行 `flutter pub get`。
+
+### 1) 无头守护进程
+
+```bash
+dart run bin/hyperconnect_daemon.dart \
+  --socket /tmp/hyperconnect.sock \
+  --data-dir ~/.local/share/hyperconnect-continuity \
+  --receive-dir ~/Downloads/HyperConnect \
+  --userId <小米账号userId> --passToken <passToken>
+```
+
+或省略凭据启动后通过 RPC 调用 `account.sync` 传入 `userId/passToken`（两者通常来自小米 SSO 登录态；
+本项目不包含扫码/密码登录流程）。数据目录文件与参考实现一致：
+`device.json`、`device.csr`、`device-cert.pem`、`lv2-cert.pem`、`session.json`、`last-endpoints.json`、`mitalk-id.txt`。
+
+无头模式剪贴板默认尝试 `wl-clipboard`（`wl-paste`/`wl-copy`）或 `xclip`；不可用或加 `--no-clipboard` 可禁用。
+
+### 2) Flutter Windows 桌面 App
+
+项目已生成 `windows/` 平台 runner 并做了跨平台适配，但 **Flutter 官方不支持从 Linux 交叉编译 Windows 桌面程序**：
+需要在 Windows 10/11 上安装 Flutter SDK 与 Visual Studio 2022（勾选「使用 C++ 的桌面开发」/ CMake），
+或使用仓库自带的 GitHub Actions 工作流（`.github/workflows/windows-build.yml`）构建。
+
+在 Windows 机器上：
+
+```powershell
+cd hyperconnect_flutter
+flutter pub get
+flutter build windows --release
+```
+
+产物在 `build\windows\x64\runner\Release\`（`hyperconnect_flutter.exe` 与 `data/`、DLL 目录需一起拷贝分发）。
+
+Windows 适配内容：
+- 剪贴板：`WindowsClipboardBackend` 通过 Win32 FFI（`OpenClipboard` / `GetClipboardData` / `SetClipboardData`）读写文本，无需 GTK
+- RPC：Windows 改用 `127.0.0.1:<port>` 回环 TCP（替代 Unix Domain Socket），`RpcClient` 自动识别
+- 路径：数据目录使用 `%LOCALAPPDATA%\hyperconnect-continuity`，接收目录 `%USERPROFILE%\Downloads\HyperConnect`
+- 文件落盘：`CreateHardLinkW` 实现原子不覆盖发布；跳过 POSIX `chmod`
+- 网络：mDNS / LAN 剪贴板同步在 Windows 上禁用 `reusePort` 并回退绑定；网卡枚举回退 `NetworkInterface.list`
+- ADB：自动查找 `adb.exe`（`%LOCALAPPDATA%\Android\Sdk\platform-tools`、PATH 等）
+- 当前 Windows 剪贴板后端仅支持文本（图片/文件剪贴板仍仅 Linux GTK 后端支持）；PC↔PC 文本同步走相同 UDP 45654 加密协议
+
+> 本 Linux 开发机无法实际编译/运行 Windows 产物，`windows/` runner 与 Windows 专用代码仅通过 `flutter analyze` 与 Linux 测试验证；首次在 Windows 上构建若遇到环境/API 报错，可发我编译输出继续修。
+
+### 2) Flutter Linux 桌面 App
+
+#### 多台 PC 之间剪贴板同步
+
+所有运行本应用的 PC 只要登录**同一个小米账号**即可自动同步剪贴板文本（无需额外配置）：
+
+- 任一 PC 复制文本 → 本机手机链路发送给手机 + LAN 广播给其他 PC；
+- 手机复制文本 → 本机接收后写入手机同步并广播给其他 PC；
+- 其他 PC 收到后只更新本机剪贴板，不再回环广播；
+- LAN 传输使用 UDP 45654（同时发送 255.255.255.255 广播与 239.255.77.88 组播），载荷用 `lv2-cert.pem` 派生的 AES-256-GCM 密钥加密；如防火墙拦截需要放行 UDP 45654；
+- 若两台 PC 的 `lv2-cert.pem` 不一致将无法解密对方的剪贴板包（正常同一账号登录会拿到相同的账号证书）。
+
+#### 设备显示名称
+
+设备在手机「小米互传」/共享面板中显示的名称来自连接后的设备信息与能力广播：默认使用主机名
+（`/etc/hostname` 或系统 hostname），并作为 `Linux standalone` 平台设备上报（不再伪装为 `macOS standalone`，
+避免手机显示为「我的 MacBook」）。可在启动前通过环境变量指定显示名称：
+
+```bash
+HYPERCONNECT_DEVICE_NAME="我的Linux电脑" ./run_ui.sh
+```
+
+#### 直接运行已构建好的界面（本机已构建）
+
+```bash
+./run_ui.sh
+```
+
+它会优先启动 `build/linux/x64/release/bundle/hyperconnect_flutter`（兼容 debug 构建）。
+界面启动后会自动启动内嵌运行时并连接本地 RPC Socket，可完成：**扫码登录小米账号**（点击「扫码登录」弹出二维码，用小米手机 设置 → 小米账号 → 扫一扫 扫码确认后自动换取服务令牌并申请证书）、账号同步/证书申请、设备发现与选中、
+文件互发（填写绝对路径逗号分隔）、取消传输、无线 ADB 配对（IP + 配对码 / 获取提示）、剪贴板开关与事件日志查看。
+
+> 本机（Bazzite）缺少 `clang`/`cmake`/`ninja`/GTK 开发包，构建是在临时 distrobox 容器 `hc-build` 中完成的。
+> 重新构建界面可执行：
+> ```bash
+> distrobox enter hc-build -- bash -lc 'cd /home/wwnnl/Projects/FlutterProjects/hyperconnect_flutter && flutter build linux --release'
+> ```
+> 不需要该容器时可执行 `distrobox rm -f hc-build` 清理。
+
+#### 自行构建（已具备 Linux 桌面工具链的环境）
+
+```bash
+flutter pub get
+flutter run -d linux          # 或 flutter build linux --release
+```
+
+`lib/main.dart` 启动内嵌 `AppRuntime` 并通过本地 RPC 连接展示：账号状态/同步表单、设备列表（在线、adbReady、状态标签）、
+互传路径发送/取消、配对弹窗输入（target / pairCode / hints）、剪贴板开关与事件日志。界面仅保证功能可用，未做视觉设计。
+桌面端剪贴板通过 `linux/runner/my_application.cc` 中的 GTK MethodChannel 实现（文本、图片 RGBA、文件 URI 列表读取与文本写入）。
+
+### 3) 手机端准备
+
+- 手机与电脑处于同一局域网并登录同一小米账号，开启小米互传 / 跨设备剪贴板。
+- 投屏配对（仅 ADB）：开发者选项开启“USB 调试”“无线调试”，进入“无线调试 → 使用配对码配对设备”，
+  在应用/UI 的配对区域填入 `IP:端口` 与 6 位配对码（或直接填手机 IP 触发单播探测）。
+
+## 测试与验证
+
+```bash
+flutter analyze
+flutter test
+```
+
+共 69 个测试，覆盖：
+
+- `test/core_test.dart`：wire/TLV/crypto/DER/CSR 验签、私有文件 0600 原子写入
+- `test/account_test.dart`：passToken 登录、clientSign、加密 API 请求/响应、证书申请、会话缓存复用
+- `test/qr_login_test.dart`：扫码登录 start/长轮询/STS 换取 serviceToken、过期与取消、经 RPC 完成扫码登录并自动申请证书
+- `test/discovery_test.dart`：Advertisement、DNS 查询 QU 位、ADB/Lyra 发现、TTL 过期、缓存回退、发送探测
+- `test/lyra_core_test.dart`：协商传输（分片重排/重传/ping）、KCP 回环（分片/重传/多消息）
+- `test/handshake_test.dart`：sync 请求结构、networking probe 设备/服务、完整 ECDH+证书+Finished 握手与会话密钥派生
+- `test/transfer_test.dart`：SDK 帧 hex 向量、bulk 加解密、流 offer/manifest、文件落盘安全/冲突、TCP 记录加解密
+- `test/clipboard_test.dart`：message_center 文本/公告、Offer 请求响应、去重/图片 PNG/文件 URI 解析
+- `test/clipboard_peer_test.dart`：两个 AppRuntime 实例之间通过 LAN 对等同步双向文本
+- `test/file_channel_test.dart`：通道控制帧、PortBinding 校验、通道凭证签名、FileReceiver 完整接收 manifest→stream→落盘流程
+- `test/pairing_devices_test.dart`：adb 输出解析、配对/连接流程（假 adb runner）、设备列表/状态细分/adbReady
+- `test/rpc_runtime_test.dart`：RPC 帧/权限/错误/事件广播、AppRuntime 方法与事件集成
+- `test/session_lifecycle_test.dart`：Lyra 会话认证超时与停止清理
+
+其他已人工实测：真实小米扫码取码接口、本机桌面 release 包启动、KDE Wayland 下经 Klipper D-Bus 的原生剪贴板读写（`clipboard.readLocal` / `clipboard.writeLocal`）。
+
+**未在本环境验证**：真实小米手机/云端联调、真实 GTK 剪贴板通道与 `flutter build linux`（当前环境缺少 cmake/GTK 开发包，
+C++ runner 仅按 Flutter Linux Embedding API 编写并人工核对签名）。真实设备互通依赖手机 HyperOS 协议行为，需按上表在真机环境验证。
+
+## 已知限制（与参考实现对齐或范围外）
+
+- 仅实现 ADB 配对与 `adbReady` 状态，不实现 scrcpy 投屏/最近应用/画质切换。
+- RPC 为自定义精简接口，不兼容原版 Electron 客户端协议。
+- 扫码登录协议为社区逆向的 `longPolling/loginUrl` 流程（未签名的 `sid=miconnect` 请求，实测取码接口可用）；若小米侧策略调整可能失效，仍保留 `userId/passToken` 手动同步作为备份方式。
+- 手机→电脑剪贴板仅处理内联文本（≤3072 字节）；文件/图片仅支持电脑→手机方向；超长文本被忽略。
+- 文件传输无断点续传；接收端取消未接入；发送端 60s 活动超时 / 600s 接受超时；接收端 60s 空闲超时。
+- Dart `RawDatagramSocket.multicastInterface` 当前未实现，多网卡环境下组播发送默认走系统路由（组播加入仍按网卡执行）；
+  如遇多网卡发送问题需要改用 FFI `setsockopt` 或按网卡拆 socket。
+- AppData/协议行为基于参考项目分析，HyperOS 系统更新可能导致协议失效。

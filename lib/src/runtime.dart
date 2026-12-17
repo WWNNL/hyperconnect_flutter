@@ -1,0 +1,273 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import 'clipboard/clipboard_backend.dart';
+import 'clipboard/clipboard_manager.dart';
+import 'clipboard/clipboard_peer.dart';
+import 'clipboard/clipboard_types.dart';
+import 'devices/device_registry.dart';
+import 'discovery/mdns_browser.dart';
+import 'lyra/networking.dart';
+import 'lyra/session.dart';
+import 'lyra/session_manager.dart';
+import 'account/account_manager.dart';
+import 'account/qr_login_coordinator.dart';
+import 'core/bytes.dart';
+import 'core/crypto.dart';
+import 'core/http_client.dart';
+import 'core/paths.dart';
+import 'core/private_store.dart';
+import 'pairing/adb.dart';
+import 'rpc/rpc_router.dart';
+import 'rpc/rpc_server.dart';
+import 'transfer/share_queue.dart';
+
+class AppRuntime {
+  final String dataDir;
+  String receiveDir;
+  String socketPath;
+
+  late final AccountManager account;
+  late final ClipboardManager clipboard;
+  late final ShareQueue shareQueue;
+  final DeviceRegistry registry = DeviceRegistry();
+  late final AdbService adb;
+  late final MdnsBrowser browser;
+  late final SessionManager sessionManager;
+  late final QrLoginCoordinator qrLogin;
+  late final RpcRouter router;
+  RpcServer? rpcServer;
+
+  final _events = StreamController<Map<String, dynamic>>.broadcast();
+  Map<String, dynamic>? activeTransfer;
+  Map<String, dynamic>? lastClipboardState;
+  bool _started = false;
+
+  ClipboardPeerService? _peerService;
+  bool _peerStarting = false;
+  Timer? _clipTimer;
+  bool _clipInitial = true;
+  bool _clipPolling = false;
+  int _lastClipCount = 0;
+  String? _lastTextHash;
+
+  AppRuntime({
+    String? dataDir,
+    String? receiveDir,
+    String? socketPath,
+    HttpTransport? http,
+    AdbService? adbService,
+    ClipboardBackend? clipboardBackend,
+    ClipboardManager? clipboardManager,
+    MdnsBrowser? mdnsBrowser,
+    SessionTimings? timings,
+    String? initialMitalkId,
+    bool clipboardEnabled = true,
+  })  : dataDir = dataDir ?? defaultDataDir(),
+        receiveDir = receiveDir ?? defaultDownloadDir(),
+        socketPath = socketPath ?? defaultSocketPath() {
+    account = AccountManager(dataDir: this.dataDir, http: http);
+    clipboard = clipboardManager ??
+        ClipboardManager(
+          backend: clipboardBackend ?? ProcessClipboardBackend(),
+          enabled: clipboardEnabled,
+        );
+    shareQueue = ShareQueue();
+    adb = adbService ?? AdbService();
+    browser = mdnsBrowser ?? MdnsBrowser();
+    sessionManager = SessionManager(
+      dataDir: this.dataDir,
+      receiveDir: this.receiveDir,
+      account: account,
+      browser: browser,
+      shareQueue: shareQueue,
+      clipboard: clipboard,
+      registry: registry,
+      adb: adb,
+      emit: _emit,
+      onPhoneClipboardText: _onPhoneClipboardText,
+      timings: timings ?? const SessionTimings(),
+      initialMitalkId: initialMitalkId,
+    );
+    qrLogin = QrLoginCoordinator(client: account.client, account: account);
+    router = RpcRouter(this);
+    account.statusChanges.listen((status) {
+      _emit('account.statusChanged', status);
+      _maybeStartPeerService();
+    });
+  }
+
+  Stream<Map<String, dynamic>> get events => _events.stream;
+
+  bool get isStarted => _started;
+
+  void _emit(String event, Map<String, dynamic> params) {
+    if (event == 'transfer.progress') {
+      final status = params['status'];
+      final terminal = status == 'completed' ||
+          status == 'failed' ||
+          status == 'cancelled' ||
+          status == 'rejected';
+      if (terminal) {
+        activeTransfer = null;
+      } else {
+        activeTransfer = {
+          'operationId': params['operationId'],
+          'deviceId': params['deviceId'],
+          'status': status,
+          'progress': params['progress'],
+          'direction': params['direction'],
+        };
+      }
+    } else if (event == 'clipboard.stateChanged') {
+      lastClipboardState = params;
+    }
+    rpcServer?.emit(event, params);
+    if (!_events.isClosed) {
+      _events.add({'event': event, 'params': params});
+    }
+  }
+
+  Future<void> start({bool enableRpc = true}) async {
+    if (_started) return;
+    await Directory(dataDir).create(recursive: true);
+    await Directory(receiveDir).create(recursive: true);
+    await account.restoreCachedSession();
+    await _maybeStartPeerService();
+    if (enableRpc) {
+      rpcServer = RpcServer(
+        socketPath: socketPath,
+        handler: (method, params) => router.handle(method, params),
+      );
+      await rpcServer!.start();
+      socketPath = rpcServer!.socketPath;
+    }
+    await sessionManager.start();
+    _lastClipCount = clipboard.changeSeq;
+    _clipInitial = true;
+    _clipTimer?.cancel();
+    _clipTimer = Timer.periodic(
+      const Duration(milliseconds: 350),
+      (_) => _pollClipboard(),
+    );
+    _started = true;
+  }
+
+  Future<void> _maybeStartPeerService() async {
+    if (_peerService != null || _peerStarting) return;
+    _peerStarting = true;
+    try {
+      final pem = await readFileStringIfExists(p.join(dataDir, 'lv2-cert.pem'));
+      if (pem == null || pem.isEmpty) return;
+      final key = sha256Bytes(utf8.encode(pem));
+      final service = ClipboardPeerService(
+        key: key,
+        deviceName: localDeviceName(),
+        onRemoteText: _onPeerText,
+      );
+      await service.start();
+      _peerService = service;
+      stderr.writeln('[hyperconnect] LAN clipboard peer service started (id=${service.id})');
+    } catch (e) {
+      stderr.writeln('[hyperconnect] LAN clipboard peer service failed: $e');
+    } finally {
+      _peerStarting = false;
+    }
+  }
+
+  Future<void> _pollClipboard() async {
+    if (_clipPolling || !_started) return;
+    _clipPolling = true;
+    try {
+      final update = await clipboard.readUpdate(
+        lastCount: _lastClipCount,
+        initial: _clipInitial,
+      );
+      _clipInitial = false;
+      if (update == null) return;
+      _lastClipCount = update.seq;
+      switch (update.content) {
+        case ClipboardText(:final text):
+          final hash = hexLower(sha256Bytes(utf8.encode(text)));
+          if (hash == _lastTextHash) return;
+          _lastTextHash = hash;
+          await sessionManager.broadcastLocalClipboardContent(update.content);
+          _peerService?.broadcastText(text);
+          stderr.writeln('[hyperconnect] local clipboard changed: text (${utf8.encode(text).length} bytes)');
+        case ClipboardImage() || ClipboardFiles():
+          await sessionManager.broadcastLocalClipboardContent(update.content);
+          stderr.writeln('[hyperconnect] local clipboard changed: ${update.content.runtimeType}');
+        case ClipboardUnsupported():
+          break;
+      }
+    } catch (e) {
+      stderr.writeln('[hyperconnect] clipboard poll failed: $e');
+    } finally {
+      _clipPolling = false;
+    }
+  }
+
+  void _onPhoneClipboardText(String text) {
+    unawaited(_applyRemoteClipboardText(text, broadcastToPeers: true));
+  }
+
+  void _onPeerText(String text) {
+    unawaited(_applyRemoteClipboardText(text, broadcastToPeers: false));
+  }
+
+  Future<void> _applyRemoteClipboardText(String text, {required bool broadcastToPeers}) async {
+    if (text.isEmpty) return;
+    final hash = hexLower(sha256Bytes(utf8.encode(text)));
+    if (hash == _lastTextHash) return;
+    try {
+      final seq = await clipboard.writeText(text);
+      _lastClipCount = seq;
+      _lastTextHash = hash;
+      if (broadcastToPeers) {
+        _peerService?.broadcastText(text);
+      }
+    } catch (e) {
+      stderr.writeln('[hyperconnect] apply remote clipboard failed: $e');
+    }
+  }
+
+  Future<void> reloadMitalkId() async {
+    // initialMitalkId is loaded by SessionManager.start from disk.
+  }
+
+  Future<void> stop() async {
+    _started = false;
+    _clipTimer?.cancel();
+    _clipTimer = null;
+    await _peerService?.stop();
+    _peerService = null;
+    await sessionManager.stop();
+    await rpcServer?.stop();
+    rpcServer = null;
+    qrLogin.dispose();
+    await account.dispose();
+    if (!_events.isClosed) await _events.close();
+  }
+
+  Future<Map<String, dynamic>> statusSnapshot() async {
+    return {
+      'platform': 'linux',
+      'hostVersion': '0.1.0-flutter',
+      'protocolVersion': '1.0.0',
+      'dataDir': dataDir,
+      'receiveDirectory': receiveDir,
+      'socketPath': socketPath,
+      'account': account.statusJson(),
+      'clipboard': {
+        'enabled': clipboard.enabled,
+        'backend': clipboard.backend.name,
+        'changeSeq': clipboard.changeSeq,
+      },
+      'supervisor': sessionManager.statusJson(),
+      'devicesCount': registry.sortedDevices().length,
+    };
+  }
+}
