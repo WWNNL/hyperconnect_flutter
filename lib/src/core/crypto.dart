@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart' as crypto;
 import 'package:pointycastle/export.dart';
 
 import 'bytes.dart';
+import 'native_gcm.dart';
 
 final ECDomainParameters p256 = ECCurve_prime256v1();
 
@@ -194,11 +195,24 @@ void _gcmCtrCrypt(
   }
 }
 
+NativeGcm? _nativeGcm;
+bool _nativeGcmProbed = false;
+
+NativeGcm? _nativeGcmInstance() {
+  if (!_nativeGcmProbed) {
+    _nativeGcmProbed = true;
+    _nativeGcm = NativeGcm.tryCreate();
+  }
+  return _nativeGcm;
+}
+
 Uint8List aesGcmEncrypt(List<int> key, List<int> iv, List<int> plaintext) {
   if (iv.length != 12 ||
       (key.length != 16 && key.length != 24 && key.length != 32)) {
     return _aesGcmEncryptReference(key, iv, plaintext);
   }
+  final native = _nativeGcmInstance();
+  if (native != null) return native.encrypt(key, iv, plaintext);
   final schedule = _gcmScheduleFor(key);
   final n = plaintext.length;
   final out = Uint8List(n + 16);
@@ -224,6 +238,8 @@ Uint8List aesGcmDecrypt(
       (key.length != 16 && key.length != 24 && key.length != 32)) {
     return _aesGcmDecryptReference(key, iv, ciphertextWithTag);
   }
+  final native = _nativeGcmInstance();
+  if (native != null) return native.decrypt(key, iv, ciphertextWithTag);
   if (ciphertextWithTag.length < 16) {
     throw const FormatException('Invalid AES-GCM ciphertext');
   }

@@ -478,6 +478,10 @@ class FileReceiver {
   Uint8List? _completion;
   final List<Uint8List> _tcpChunks = [];
   Uint8List _tcpLeftover = Uint8List(0);
+  int _tcpBuffered = 0;
+  bool _tcpPaused = false;
+  static const int _tcpHighWater = 512 * 1024;
+  static const int _tcpLowWater = 128 * 1024;
   ClipboardOffer? _clipboard;
   final List<_ClipboardSend> _sends = [];
   int _sent = 0;
@@ -536,7 +540,13 @@ class FileReceiver {
       r._streamSub = socket.listen(
         (data) {
           r._lastActivity = DateTime.now();
-          r._tcpChunks.add(Uint8List.fromList(data));
+          final chunk = Uint8List.fromList(data);
+          r._tcpChunks.add(chunk);
+          r._tcpBuffered += chunk.length;
+          if (!r._tcpPaused && r._tcpBuffered >= _tcpHighWater) {
+            r._tcpPaused = true;
+            r._streamSub?.pause();
+          }
         },
         onDone: () {
           r._tcpEof = true;
@@ -874,20 +884,33 @@ class FileReceiver {
     // Unrecognized frames are ignored in share mode.
   }
 
+  void _maybeResumeTcp() {
+    if (_tcpPaused && _tcpBuffered <= _tcpLowWater) {
+      _tcpPaused = false;
+      _streamSub?.resume();
+    }
+  }
+
   Future<void> _receivePending() async {
-    if (_tcpLeftover.isEmpty && _tcpChunks.isEmpty) return;
+    if (_tcpLeftover.isEmpty && _tcpChunks.isEmpty) {
+      _maybeResumeTcp();
+      return;
+    }
     final dataKey = _dataKey;
     if (dataKey == null) {
       throw const FormatException('File data arrived before key negotiation');
     }
-    final merged = BytesBuilder(copy: false)
-      ..add(_tcpLeftover)
-      ..add(Uint8List.fromList(const []));
+    final merged = BytesBuilder(copy: false);
+    var snapshotLength = _tcpLeftover.length;
+    merged.add(_tcpLeftover);
     for (final chunk in _tcpChunks) {
       merged.add(chunk);
+      snapshotLength += chunk.length;
     }
     _tcpChunks.clear();
     _tcpLeftover = Uint8List(0);
+    _tcpBuffered -= snapshotLength;
+    if (_tcpBuffered < 0) _tcpBuffered = 0;
     final bytes = merged.takeBytes();
     var consumed = 0;
     try {
@@ -919,8 +942,10 @@ class FileReceiver {
         _tcpLeftover = Uint8List.fromList(
           Uint8List.sublistView(bytes, consumed),
         );
+        _tcpBuffered += _tcpLeftover.length;
       }
     }
+    _maybeResumeTcp();
     if (_tcpLeftover.length > fileStreamMaxRecord + 10) {
       throw const FormatException('Oversized pending file data');
     }
