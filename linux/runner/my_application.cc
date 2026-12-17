@@ -14,6 +14,8 @@ struct _MyApplication {
   GtkApplication parent_instance;
   char** dart_entrypoint_arguments;
   FlMethodChannel* clipboard_channel;
+  FlMethodChannel* drop_channel;
+  gboolean drop_hover;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
@@ -52,6 +54,148 @@ static gboolean clipboard_klipper_set(const gchar* text) {
       "setClipboardContents", g_variant_new("(s)", text), G_VARIANT_TYPE("()"),
       G_DBUS_CALL_FLAGS_NONE, 500, nullptr, &error);
   return reply != nullptr;
+}
+
+// Native drag-and-drop handling. The portal FileTransfer key must be resolved
+// synchronously inside the GTK drop callback: if we wait for a Dart round-trip,
+// the source application may stop the transfer first and RetrieveFiles fails
+// with "Invalid transfer".
+static void drop_paths_add_line(GPtrArray* out, const gchar* raw) {
+  if (raw == nullptr) return;
+  g_autofree gchar* line = g_strdup(raw);
+  g_strstrip(line);
+  if (*line == '\0' || line[0] == '#') return;
+  if (g_strcmp0(line, "copy") == 0 || g_strcmp0(line, "cut") == 0) return;
+  gsize len = strlen(line);
+  if (len >= 2 && line[0] == '"' && line[len - 1] == '"') {
+    gchar* inner = g_strndup(line + 1, len - 2);
+    g_strstrip(inner);
+    g_free(line);
+    line = inner;
+    len = strlen(line);
+  }
+  if (g_str_has_prefix(line, "file://")) {
+    gchar* filename = g_filename_from_uri(line, nullptr, nullptr);
+    if (filename != nullptr) g_ptr_array_add(out, filename);
+    return;
+  }
+  if (line[0] == '/' ||
+      (len >= 3 && g_ascii_isalpha(line[0]) && line[1] == ':' &&
+       (line[2] == '/' || line[2] == '\\'))) {
+    g_ptr_array_add(out, g_strdup(line));
+  }
+}
+
+static void drop_portal_retrieve(const gchar* raw, GPtrArray* out) {
+  if (raw == nullptr) return;
+  g_autofree gchar* key = g_strdup(raw);
+  g_strstrip(key);
+  if (*key == '\0') return;
+  GError* error = nullptr;
+  GDBusConnection* conn = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error);
+  if (conn == nullptr) {
+    g_printerr("[hyperconnect] portal drop bus failed: %s\n",
+               error != nullptr ? error->message : "unknown");
+    if (error != nullptr) g_error_free(error);
+    return;
+  }
+  GVariantBuilder opts;
+  g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
+  GVariant* reply = g_dbus_connection_call_sync(
+      conn, "org.freedesktop.portal.Documents",
+      "/org/freedesktop/portal/documents", "org.freedesktop.portal.FileTransfer",
+      "RetrieveFiles", g_variant_new("(sa{sv})", key, &opts),
+      G_VARIANT_TYPE("(as)"), G_DBUS_CALL_FLAGS_NONE, 2000, nullptr, &error);
+  if (reply != nullptr) {
+    GVariantIter* iter = nullptr;
+    g_variant_get(reply, "(as)", &iter);
+    const gchar* path = nullptr;
+    while (g_variant_iter_loop(iter, "&s", &path)) {
+      if (path != nullptr && *path != '\0') {
+        g_ptr_array_add(out, g_strdup(path));
+      }
+    }
+    g_variant_iter_free(iter);
+    g_variant_unref(reply);
+  } else {
+    g_printerr("[hyperconnect] portal drop retrieve failed: %s\n",
+               error != nullptr ? error->message : "unknown");
+    if (error != nullptr) g_error_free(error);
+  }
+  g_object_unref(conn);
+}
+
+static void drop_send_hover(MyApplication* self, gboolean hover) {
+  self->drop_hover = hover;
+  if (self->drop_channel == nullptr) return;
+  FlValue* args = fl_value_new_bool(hover);
+  fl_method_channel_invoke_method(self->drop_channel, "hover", args, nullptr,
+                                  nullptr, nullptr);
+  fl_value_unref(args);
+}
+
+static void drop_motion_cb(GtkWidget* widget, GdkDragContext* context, gint x,
+                           gint y, guint time, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (!self->drop_hover) drop_send_hover(self, TRUE);
+}
+
+static void drop_leave_cb(GtkWidget* widget, GdkDragContext* context,
+                          guint time, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  if (self->drop_hover) drop_send_hover(self, FALSE);
+}
+
+static void drop_data_received_cb(GtkWidget* widget, GdkDragContext* context,
+                                  gint x, gint y, GtkSelectionData* data,
+                                  guint info, guint time, gpointer user_data) {
+  MyApplication* self = MY_APPLICATION(user_data);
+  GPtrArray* paths = g_ptr_array_new_with_free_func(g_free);
+  g_autofree gchar* target = gdk_atom_name(gtk_selection_data_get_target(data));
+  gint length = gtk_selection_data_get_length(data);
+  const guchar* raw = gtk_selection_data_get_data(data);
+  if (length > 0 && raw != nullptr) {
+    g_autofree gchar* payload =
+        g_strndup(reinterpret_cast<const gchar*>(raw),
+                  static_cast<gsize>(length));
+    if (target != nullptr &&
+        g_strcmp0(target, "application/vnd.portal.filetransfer") == 0) {
+      drop_portal_retrieve(payload, paths);
+    } else {
+      gchar** uris = gtk_selection_data_get_uris(data);
+      if (uris != nullptr && uris[0] != nullptr) {
+        for (gint i = 0; uris[i] != nullptr; i++) {
+          gchar* filename = g_filename_from_uri(uris[i], nullptr, nullptr);
+          if (filename != nullptr) {
+            g_ptr_array_add(paths, filename);
+          } else {
+            drop_paths_add_line(paths, uris[i]);
+          }
+        }
+        g_strfreev(uris);
+      } else {
+        gchar** lines = g_strsplit(payload, "\n", -1);
+        for (gint i = 0; lines[i] != nullptr; i++) {
+          drop_paths_add_line(paths, lines[i]);
+        }
+        g_strfreev(lines);
+      }
+    }
+  }
+  if (self->drop_channel != nullptr) {
+    FlValue* args = fl_value_new_list();
+    for (guint i = 0; i < paths->len; i++) {
+      fl_value_append_take(
+          args, fl_value_new_string(
+                    static_cast<const gchar*>(g_ptr_array_index(paths, i))));
+    }
+    fl_method_channel_invoke_method(self->drop_channel, "drop", args, nullptr,
+                                    nullptr, nullptr);
+    fl_value_unref(args);
+  }
+  drop_send_hover(self, FALSE);
+  g_ptr_array_free(paths, TRUE);
+  gtk_drag_finish(context, TRUE, FALSE, time);
 }
 
 static FlValue* clipboard_read_value() {
@@ -264,6 +408,24 @@ static void my_application_activate(GApplication* application) {
   fl_method_channel_set_method_call_handler(
       self->clipboard_channel, clipboard_method_call_cb, nullptr, nullptr);
 
+  self->drop_channel = fl_method_channel_new(
+      messenger, "hyperconnect_flutter/drop",
+      FL_METHOD_CODEC(fl_standard_method_codec_new()));
+  static GtkTargetEntry drop_targets[] = {
+      {(gchar*)"text/uri-list", 0, 0},
+      {(gchar*)"application/vnd.portal.filetransfer", 0, 1},
+      {(gchar*)"text/plain;charset=utf-8", 0, 2},
+      {(gchar*)"UTF8_STRING", 0, 3},
+  };
+  gtk_drag_dest_set(GTK_WIDGET(view), GTK_DEST_DEFAULT_ALL, drop_targets,
+                    G_N_ELEMENTS(drop_targets), GDK_ACTION_COPY);
+  g_signal_connect(GTK_WIDGET(view), "drag-data-received",
+                   G_CALLBACK(drop_data_received_cb), self);
+  g_signal_connect(GTK_WIDGET(view), "drag-motion",
+                   G_CALLBACK(drop_motion_cb), self);
+  g_signal_connect(GTK_WIDGET(view), "drag-leave",
+                   G_CALLBACK(drop_leave_cb), self);
+
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
@@ -311,6 +473,7 @@ static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   g_clear_object(&self->clipboard_channel);
+  g_clear_object(&self->drop_channel);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
@@ -323,7 +486,11 @@ static void my_application_class_init(MyApplicationClass* klass) {
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
 }
 
-static void my_application_init(MyApplication* self) { self->clipboard_channel = nullptr; }
+static void my_application_init(MyApplication* self) {
+  self->clipboard_channel = nullptr;
+  self->drop_channel = nullptr;
+  self->drop_hover = FALSE;
+}
 
 MyApplication* my_application_new() {
   // Set the program name to the application ID, which helps various systems

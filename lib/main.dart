@@ -4,7 +4,8 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:flutter/services.dart'
+    show Clipboard, ClipboardData, MethodCall, MethodChannel;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1060,9 +1061,43 @@ class SendFilesDialog extends StatefulWidget {
 }
 
 class _SendFilesDialogState extends State<SendFilesDialog> {
+  static const MethodChannel _dropChannel = MethodChannel(
+    'hyperconnect_flutter/drop',
+  );
   final List<String> _paths = [];
   bool _dragging = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isLinux) {
+      _dropChannel.setMethodCallHandler(_onNativeDrop);
+    }
+  }
+
+  @override
+  void dispose() {
+    if (Platform.isLinux) {
+      _dropChannel.setMethodCallHandler(null);
+    }
+    super.dispose();
+  }
+
+  Future<void> _onNativeDrop(MethodCall call) async {
+    if (!mounted) return;
+    if (call.method == 'hover') {
+      setState(() => _dragging = call.arguments == true);
+    } else if (call.method == 'drop') {
+      final list =
+          (call.arguments as List?)?.whereType<String>().toList() ??
+          const <String>[];
+      if (!mounted) return;
+      setState(() => _dragging = false);
+      stderr.writeln('[hyperconnect] native drop paths: $list');
+      _addPaths(list);
+    }
+  }
 
   String? _normalizeDropPath(String raw) {
     var value = raw.trim();
@@ -1192,6 +1227,52 @@ class _SendFilesDialogState extends State<SendFilesDialog> {
     final background = active
         ? cs.primary.withValues(alpha: 0.06)
         : const Color(0xFFFAFBFC);
+    final zone = GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _pickFiles,
+      child: CustomPaint(
+        foregroundPainter: _DashedBorderPainter(
+          color: borderColor,
+          strokeWidth: active ? 2 : 1.5,
+          radius: 14,
+        ),
+        child: Container(
+          height: 170,
+          width: double.infinity,
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                active
+                    ? Icons.file_download_outlined
+                    : Icons.cloud_upload_outlined,
+                size: 38,
+                color: active ? cs.primary : cs.onSurfaceVariant,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                active ? '松开以添加文件' : '拖入文件到这里，或点击选择文件',
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w500,
+                  color: active ? cs.primary : cs.onSurface,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '支持一次选择或拖入多个文件',
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (Platform.isLinux) return zone;
     return DropTarget(
       onDragEntered: (_) {
         if (mounted) setState(() => _dragging = true);
@@ -1204,51 +1285,7 @@ class _SendFilesDialogState extends State<SendFilesDialog> {
         setState(() => _dragging = false);
         _handleDrop(detail);
       },
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _pickFiles,
-        child: CustomPaint(
-          foregroundPainter: _DashedBorderPainter(
-            color: borderColor,
-            strokeWidth: active ? 2 : 1.5,
-            radius: 14,
-          ),
-          child: Container(
-            height: 170,
-            width: double.infinity,
-            decoration: BoxDecoration(
-              color: background,
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  active
-                      ? Icons.file_download_outlined
-                      : Icons.cloud_upload_outlined,
-                  size: 38,
-                  color: active ? cs.primary : cs.onSurfaceVariant,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  active ? '松开以添加文件' : '拖入文件到这里，或点击选择文件',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: active ? cs.primary : cs.onSurface,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  '支持一次选择或拖入多个文件',
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+      child: zone,
     );
   }
 
