@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'src/clipboard/gtk_clipboard_backend.dart';
@@ -70,7 +73,6 @@ class _RuntimePageState extends State<RuntimePage> {
   final _userId = TextEditingController();
   final _passToken = TextEditingController();
   final _nickName = TextEditingController();
-  final _filePaths = TextEditingController();
 
   @override
   void initState() {
@@ -312,48 +314,15 @@ class _RuntimePageState extends State<RuntimePage> {
       _toast('请先在上方选择一台设备');
       return;
     }
-    final ok = await showDialog<bool>(
+    final files = await showDialog<List<String>>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('发送文件'),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('发送到 ${selected['name']}'),
-              const SizedBox(height: 10),
-              _field(_filePaths, '文件绝对路径（每行一个，或用逗号分隔）', maxLines: 3),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('发送'),
-          ),
-        ],
-      ),
+      builder: (_) => SendFilesDialog(deviceName: '${selected['name']}'),
     );
-    if (ok != true) return;
-    final paths = _filePaths.text
-        .split(RegExp(r'[\n,]'))
-        .map((s) => s.trim())
-        .where((s) => s.isNotEmpty)
-        .toList();
-    if (paths.isEmpty) {
-      _toast('请输入至少一个文件路径');
-      return;
-    }
+    if (files == null || files.isEmpty) return;
     await _call('transfer.send', {
       'deviceId': selected['id'],
-      'filePaths': paths,
-    }, successMessage: '已开始发送 ${paths.length} 个文件');
+      'filePaths': files,
+    }, successMessage: '已开始发送 ${files.length} 个文件');
   }
 
   Future<void> _showDeviceNameDialog() async {
@@ -474,7 +443,6 @@ class _RuntimePageState extends State<RuntimePage> {
     _userId.dispose();
     _passToken.dispose();
     _nickName.dispose();
-    _filePaths.dispose();
     super.dispose();
   }
 
@@ -1080,6 +1048,300 @@ class _RuntimePageState extends State<RuntimePage> {
         ),
       ),
     );
+  }
+}
+
+class SendFilesDialog extends StatefulWidget {
+  final String deviceName;
+  const SendFilesDialog({super.key, required this.deviceName});
+
+  @override
+  State<SendFilesDialog> createState() => _SendFilesDialogState();
+}
+
+class _SendFilesDialogState extends State<SendFilesDialog> {
+  final List<String> _paths = [];
+  bool _dragging = false;
+  String? _error;
+
+  void _addPaths(Iterable<String> paths) {
+    final added = <String>[];
+    for (final path in paths) {
+      if (path.isEmpty || _paths.contains(path)) continue;
+      try {
+        if (!FileSystemEntity.isFileSync(path)) continue;
+      } catch (_) {
+        continue;
+      }
+      _paths.add(path);
+      added.add(path);
+    }
+    if (!mounted) return;
+    setState(() {
+      if (added.isEmpty) {
+        _error = '请选择或拖入文件（文件夹暂不支持）';
+      } else {
+        _error = null;
+      }
+    });
+  }
+
+  Future<void> _pickFiles() async {
+    try {
+      final files = await openFiles();
+      if (!mounted) return;
+      _addPaths(files.map((f) => f.path));
+    } catch (e) {
+      if (mounted) setState(() => _error = '打开文件选择器失败：$e');
+    }
+  }
+
+  void _removePath(String path) {
+    setState(() {
+      _paths.remove(path);
+      if (_paths.isEmpty) _error = null;
+    });
+  }
+
+  String _baseName(String path) {
+    final parts = path.split(RegExp(r'[\\/]'));
+    return parts.isEmpty || parts.last.isEmpty ? path : parts.last;
+  }
+
+  String _formatFileSize(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    final kb = bytes / 1024;
+    if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
+    final mb = kb / 1024;
+    if (mb < 1024) return '${mb.toStringAsFixed(1)} MB';
+    return '${(mb / 1024).toStringAsFixed(2)} GB';
+  }
+
+  String _fileMeta(String path) {
+    try {
+      final size = File(path).lengthSync();
+      final parent = File(path).parent.path;
+      return '${_formatFileSize(size)} · $parent';
+    } catch (_) {
+      return path;
+    }
+  }
+
+  Widget _buildDropZone(ColorScheme cs) {
+    final active = _dragging;
+    final borderColor = active ? cs.primary : cs.outlineVariant;
+    final background = active
+        ? cs.primary.withValues(alpha: 0.06)
+        : const Color(0xFFFAFBFC);
+    return DropTarget(
+      onDragEntered: (_) {
+        if (mounted) setState(() => _dragging = true);
+      },
+      onDragExited: (_) {
+        if (mounted) setState(() => _dragging = false);
+      },
+      onDragDone: (detail) {
+        if (!mounted) return;
+        setState(() => _dragging = false);
+        _addPaths(detail.files.map((f) => f.path));
+      },
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _pickFiles,
+        child: CustomPaint(
+          foregroundPainter: _DashedBorderPainter(
+            color: borderColor,
+            strokeWidth: active ? 2 : 1.5,
+            radius: 14,
+          ),
+          child: Container(
+            height: 170,
+            width: double.infinity,
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  active
+                      ? Icons.file_download_outlined
+                      : Icons.cloud_upload_outlined,
+                  size: 38,
+                  color: active ? cs.primary : cs.onSurfaceVariant,
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  active ? '松开以添加文件' : '拖入文件到这里，或点击选择文件',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                    color: active ? cs.primary : cs.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '支持一次选择或拖入多个文件',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: const Text('发送文件'),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '发送到 ${widget.deviceName}',
+              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 10),
+            _buildDropZone(cs),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(_error!, style: TextStyle(fontSize: 12, color: cs.error)),
+            ],
+            if (_paths.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text(
+                    '已选择 ${_paths.length} 个文件',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _paths.clear();
+                      _error = null;
+                    }),
+                    child: const Text('清空'),
+                  ),
+                ],
+              ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 170),
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      for (final path in _paths)
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.insert_drive_file_outlined,
+                              size: 20,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _baseName(path),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                  Text(
+                                    _fileMeta(path),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '移除',
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.close, size: 16),
+                              onPressed: () => _removePath(path),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('取消'),
+        ),
+        FilledButton.icon(
+          onPressed: _paths.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(List<String>.from(_paths)),
+          icon: const Icon(Icons.send_outlined, size: 18),
+          label: Text(_paths.isEmpty ? '发送' : '发送 ${_paths.length} 个文件'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DashedBorderPainter extends CustomPainter {
+  final Color color;
+  final double strokeWidth;
+  final double radius;
+  static const double dashLength = 6;
+  static const double gapLength = 4;
+
+  const _DashedBorderPainter({
+    required this.color,
+    this.strokeWidth = 1.5,
+    this.radius = 14,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth
+      ..strokeCap = StrokeCap.round;
+    final rect = (Offset.zero & size).deflate(strokeWidth / 2);
+    final path = Path()
+      ..addRRect(RRect.fromRectAndRadius(rect, Radius.circular(radius)));
+    for (final metric in path.computeMetrics()) {
+      var distance = 0.0;
+      while (distance < metric.length) {
+        final end = math.min(distance + dashLength, metric.length);
+        canvas.drawPath(metric.extractPath(distance, end), paint);
+        distance = end + gapLength;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _DashedBorderPainter oldDelegate) {
+    return oldDelegate.color != color ||
+        oldDelegate.strokeWidth != strokeWidth ||
+        oldDelegate.radius != radius;
   }
 }
 

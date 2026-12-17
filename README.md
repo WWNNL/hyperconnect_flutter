@@ -187,7 +187,7 @@ HYPERCONNECT_DEVICE_NAME="我的Linux电脑" ./run_ui.sh
 ```
 
 它会优先启动 `build/linux/x64/release/bundle/hyperconnect_flutter`（兼容 debug 构建）。
-界面启动后会自动启动内嵌运行时并连接本地 RPC Socket。主界面精简为三块：**账号**（扫码登录 / 账号令牌登录 / 证书状态 / 退出登录）、**附近设备**（在线状态、点击选中、移除）、**跨设备剪贴板开关**；底部提供「发送文件」「设备名称」弹窗，传输进行时显示发送/接收进度卡（手机发来的视频接收时显示接收进度、速率与总大小），诊断信息与事件日志收进右上角图标，操作结果通过底部 SnackBar 提示。
+界面启动后会自动启动内嵌运行时并连接本地 RPC Socket。主界面精简为三块：**账号**（扫码登录 / 账号令牌登录 / 证书状态 / 退出登录）、**附近设备**（在线状态、点击选中、移除）、**跨设备剪贴板开关**；底部提供「发送文件」「设备名称」弹窗，传输进行时显示发送/接收进度卡（手机发来的视频接收时显示接收进度、速率与总大小），诊断信息与事件日志收进右上角图标，操作结果通过底部 SnackBar 提示。点击底部「发送文件」会弹出虚线拖放框：可直接把文件拖入方框（支持多文件），或点击方框打开系统文件选择器，再点发送。
 
 > 本机（Bazzite）缺少 `clang`/`cmake`/`ninja`/GTK 开发包，构建是在临时 distrobox 容器 `hc-build` 中完成的。
 > 重新构建界面可执行：
@@ -233,6 +233,8 @@ flutter test
 - `test/file_channel_test.dart`：通道控制帧、PortBinding 校验、通道凭证签名、FileReceiver 完整接收 manifest→stream→视频落盘流程（含 TCP 立即关闭时缓冲数据不丢失）、视频 MIME 识别
 - `test/devices_test.dart`：设备列表排序去重、选中、状态标签、能力字段与离线 presence
 - `test/rpc_runtime_test.dart`：RPC 帧/权限/错误/事件广播、AppRuntime 方法与事件集成、设备名称持久化、接收传输状态查询
+
+发送文件 UI 使用 `file_selector`（系统文件选择器）与 `desktop_drop`（系统拖放）插件，支持 Linux/Windows/macOS。
 - `test/session_lifecycle_test.dart`：Lyra 会话认证超时与停止清理
 
 其他已人工实测：真实小米扫码取码接口、本机桌面 release 包启动、KDE Wayland 下经 Klipper D-Bus 的原生剪贴板读写（`clipboard.readLocal` / `clipboard.writeLocal`）。
