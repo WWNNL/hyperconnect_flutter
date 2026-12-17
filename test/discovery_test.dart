@@ -18,12 +18,20 @@ class FakeTransport implements MdnsTransport {
   final joined = <String>[];
 
   @override
-  Future<void> joinMulticast(InternetAddress group, NetworkInterface? iface) async {
+  Future<void> joinMulticast(
+    InternetAddress group,
+    NetworkInterface? iface,
+  ) async {
     joined.add(group.address);
   }
 
   @override
-  void send(Uint8List data, InternetAddress dest, int port, {NetworkInterface? iface}) {
+  void send(
+    Uint8List data,
+    InternetAddress dest,
+    int port, {
+    NetworkInterface? iface,
+  }) {
     sent.add((data: data, dest: dest.address, port: port));
   }
 
@@ -52,7 +60,12 @@ List<int> srvAndAPacket(String instance, String host, List<int> ip, int port) {
   return pkt;
 }
 
-Uint8List txtRecordPacket(String owner, List<String> txt, String host, List<int> ip) {
+Uint8List txtRecordPacket(
+  String owner,
+  List<String> txt,
+  String host,
+  List<int> ip,
+) {
   final b = BytesBuilder();
   b.add([0, 0, 0x84, 0, 0, 0, 0, 3, 0, 0, 0, 0]);
   // SRV for owner -> host
@@ -81,20 +94,54 @@ Uint8List txtRecordPacket(String owner, List<String> txt, String host, List<int>
 
 void main() {
   test('advertisement parses synthetic phone and rejects truncation', () {
-    final value = [0, 0, 1, 1, 2, 3, 4, 10, 3, 1, 0x12, 0x34, 2, 4, 84, 101, 115, 116];
+    final value = [
+      0,
+      0,
+      1,
+      1,
+      2,
+      3,
+      4,
+      10,
+      3,
+      1,
+      0x12,
+      0x34,
+      2,
+      4,
+      84,
+      101,
+      115,
+      116,
+    ];
     final parsed = Advertisement.parse(value);
     expect(parsed.kcpPort, 0x1234);
     expect(parsed.model, 'Test');
     expect(parsed.deviceId, [1, 2, 3, 4]);
     for (var end = 0; end < 7; end++) {
-      expect(() => Advertisement.parse(value.sublist(0, end)), throwsFormatException);
+      expect(
+        () => Advertisement.parse(value.sublist(0, end)),
+        throwsFormatException,
+      );
     }
     final encrypted = List<int>.from(value)..[1] = 8;
     expect(Advertisement.parse(encrypted).model, isNull);
-    expect(() => Advertisement.parse([0, 7, 1, 1, 2, 3, 4]), throwsFormatException);
-    expect(() => Advertisement.parse([0, 0, 1, 1, 2, 3, 4, 10, 2, 1, 3]), throwsFormatException);
-    expect(() => Advertisement.parse([0, 0, 1, 1, 2, 3, 4, 2, 1, 0xff]), throwsFormatException);
-    expect(() => Advertisement.parse([0, 0, 1, 1, 2, 3, 4, 2, 1, 0]), throwsFormatException);
+    expect(
+      () => Advertisement.parse([0, 7, 1, 1, 2, 3, 4]),
+      throwsFormatException,
+    );
+    expect(
+      () => Advertisement.parse([0, 0, 1, 1, 2, 3, 4, 10, 2, 1, 3]),
+      throwsFormatException,
+    );
+    expect(
+      () => Advertisement.parse([0, 0, 1, 1, 2, 3, 4, 2, 1, 0xff]),
+      throwsFormatException,
+    );
+    expect(
+      () => Advertisement.parse([0, 0, 1, 1, 2, 3, 4, 2, 1, 0]),
+      throwsFormatException,
+    );
   });
 
   test('filters TUN and builds single-question PTR queries with QU bit', () {
@@ -111,28 +158,6 @@ void main() {
     expect(qu.sublist(qu.length - 2), [0x80, 0x01]);
   });
 
-  test('ingests ADB connect/pairing SRV records and expires after TTL', () {
-    var clock = DateTime(2026, 1, 1, 12);
-    final pConn = srvAndAPacket(
-        'adb-501b74b8._adb-tls-connect._tcp.local', 'redmi.local', [192, 168, 1, 2], 41234);
-    final pPair = srvAndAPacket(
-        'adb-501b74b8._adb-tls-pairing._tcp.local', 'redmi.local', [192, 168, 1, 2], 37891);
-    // Use a non-local source address in the packet.
-    final browser2 = MdnsBrowser(
-      transport: FakeTransport(),
-      interfaceProvider: () async => const [],
-      now: () => clock,
-    );
-    browser2.ingestPacket(Uint8List.fromList(pConn), '192.168.1.9');
-    browser2.ingestPacket(Uint8List.fromList(pPair), '192.168.1.9');
-    expect(browser2.adbEndpoints().connect, [HostPort(InternetAddress('192.168.1.2'), 41234)]);
-    expect(browser2.adbEndpoints().pairing, [HostPort(InternetAddress('192.168.1.2'), 37891)]);
-    clock = clock.add(const Duration(seconds: 31));
-    expect(browser2.adbEndpoints().connect, isEmpty);
-    expect(browser2.adbEndpoints().pairing, isEmpty);
-    browser2.stop();
-  });
-
   test('discovers Lyra device from TXT AppData and expires after 20s', () {
     var clock = DateTime(2026, 1, 1, 12);
     final browser = MdnsBrowser(
@@ -140,7 +165,26 @@ void main() {
       interfaceProvider: () async => const [],
       now: () => clock,
     );
-    final adv = [0, 0, 1, 1, 2, 3, 4, 10, 3, 1, 0x12, 0x34, 2, 4, 84, 101, 115, 116];
+    final adv = [
+      0,
+      0,
+      1,
+      1,
+      2,
+      3,
+      4,
+      10,
+      3,
+      1,
+      0x12,
+      0x34,
+      2,
+      4,
+      84,
+      101,
+      115,
+      116,
+    ];
     final packet = txtRecordPacket(
       'myphone._lyra-mdns._udp.local',
       ['AppData=${base64.encode(adv)}'],
@@ -170,11 +214,16 @@ void main() {
     await browser.sendQuery();
     final mcast = transport.sent.where((s) => s.dest == '224.0.0.251').toList();
     final ucast = transport.sent.where((s) => s.dest == '192.168.1.8').toList();
-    expect(mcast.length, 3);
-    expect(ucast.length, 3);
+    expect(mcast.length, 1);
+    expect(ucast.length, 1);
     expect(transport.sent.any((s) => s.dest == '192.168.1.10'), isFalse);
     expect(ucast.every((s) => s.port == 5353), isTrue);
-    expect(ucast.every((s) => s.data.sublist(s.data.length - 2).join(',') == '128,1'), isTrue);
+    expect(
+      ucast.every(
+        (s) => s.data.sublist(s.data.length - 2).join(',') == '128,1',
+      ),
+      isTrue,
+    );
     await browser.stop();
   });
 
@@ -194,11 +243,9 @@ void main() {
       final loaded = await loadCachedEndpoints(path);
       expect(loaded.length, 1);
       expect(loaded.first.addr.toString(), '192.168.1.2:45537');
-      final eps = fallbackEndpointsFromCache(
-        loaded,
-        ['192.168.1.8'],
-        DateTime(2026, 1, 1),
-      );
+      final eps = fallbackEndpointsFromCache(loaded, [
+        '192.168.1.8',
+      ], DateTime(2026, 1, 1));
       expect(eps.length, 2);
       expect(eps[0].addr.toString(), '192.168.1.8:45537');
       expect(eps[1].addr.toString(), '192.168.1.2:45537');

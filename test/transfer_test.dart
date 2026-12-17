@@ -75,10 +75,16 @@ void main() {
       expect(f[0].value.toList(), u32be(0));
       expect(f[1].value.toList(), u32be(7));
       expect(f[2].value.toList(), u32be(2));
-      expect(() => streamOffer(packet('../unsafe'.codeUnits, 1)), throwsFormatException);
+      expect(
+        () => streamOffer(packet('../unsafe'.codeUnits, 1)),
+        throwsFormatException,
+      );
       final unknown = streamOffer(packet('unknown'.codeUnits, -1))!;
       expect(unknown.length, isNull);
-      expect(() => streamOffer(packet('large'.codeUnits, maxFileSize + 1)), throwsFormatException);
+      expect(
+        () => streamOffer(packet('large'.codeUnits, maxFileSize + 1)),
+        throwsFormatException,
+      );
     });
 
     test('express bytes assembler enforces chunk limits and interleaving', () {
@@ -93,11 +99,20 @@ void main() {
 
       final a = BytesAssembler();
       expect(a.push(pack(7, 'first'.codeUnits, 1)), isNull);
-      expect(() => a.push(pack(8, 'other'.codeUnits, 0)), throwsFormatException);
-      expect(String.fromCharCodes(a.push(pack(7, 'last'.codeUnits, 0))!), 'firstlast');
+      expect(
+        () => a.push(pack(8, 'other'.codeUnits, 0)),
+        throwsFormatException,
+      );
+      expect(
+        String.fromCharCodes(a.push(pack(7, 'last'.codeUnits, 0))!),
+        'firstlast',
+      );
       expect(String.fromCharCodes(a.push(pack(8, 'new'.codeUnits, 0))!), 'new');
       expect(() => a.push(pack(9, 'bad'.codeUnits, 2)), throwsFormatException);
-      expect(() => a.push(pack(9, List.filled(61441, 0), 1)), throwsFormatException);
+      expect(
+        () => a.push(pack(9, List.filled(61441, 0), 1)),
+        throwsFormatException,
+      );
       final big = pack(9, List.filled(61440, 0), 1);
       for (var i = 0; i < 68; i++) {
         expect(a.push(big), isNull);
@@ -136,7 +151,17 @@ void main() {
       for (var end = 0; end < packet.length; end++) {
         expect(() => openBulk(key, packet.sublist(0, end)), throwsA(anything));
       }
-      final v2 = <int>[0x82, 0x58, (packet.length + 4) >> 8, (packet.length + 4) & 0xff, 0, 0, 0, 1, ...packet.sublist(4)];
+      final v2 = <int>[
+        0x82,
+        0x58,
+        (packet.length + 4) >> 8,
+        (packet.length + 4) & 0xff,
+        0,
+        0,
+        0,
+        1,
+        ...packet.sublist(4),
+      ];
       expect(openBulk(key, v2), 'synthetic control'.codeUnits);
       v2[7] = 2;
       expect(() => openBulk(key, v2), throwsA(anything));
@@ -146,14 +171,27 @@ void main() {
 
     test('bulk datagram validation', () {
       final packet = <int>[
-        0x78, 0x56, 0x34, 0x12, 81, 0, 32, 0,
+        0x78,
+        0x56,
+        0x34,
+        0x12,
+        81,
+        0,
+        32,
+        0,
         ...List.filled(12, 0),
-        3, 0, 0, 0,
+        3,
+        0,
+        0,
+        0,
         ...'abc'.codeUnits,
       ];
       validateBulkDatagram(packet);
       for (var end = 0; end < packet.length; end++) {
-        expect(() => validateBulkDatagram(packet.sublist(0, end)), throwsFormatException);
+        expect(
+          () => validateBulkDatagram(packet.sublist(0, end)),
+          throwsFormatException,
+        );
       }
       final ack = packet.sublist(0, 24)..[4] = 82;
       ack.fillRange(20, 24, 0);
@@ -175,7 +213,10 @@ void main() {
         ...wireMessage(3, 'synthetic-task'.codeUnits),
         ...wireMessage(5, file),
       ];
-      return Uint8List.fromList([...wireInteger(1, 1), ...wireMessage(2, body)]);
+      return Uint8List.fromList([
+        ...wireInteger(1, 1),
+        ...wireMessage(2, body),
+      ]);
     }
 
     test('manifest accept and completion roundtrip', () {
@@ -200,11 +241,22 @@ void main() {
       for (final name in ['../escape', '.', 'a\\b', 'a:b', 'a\u0000b']) {
         expect(() => parseShareRequest(packet(name, 1)), throwsFormatException);
       }
-      expect(() => parseShareRequest(packet('large', 0x7fffffffffffffff)), throwsFormatException);
+      expect(
+        () => parseShareRequest(packet('large', 0x7fffffffffffffff)),
+        throwsFormatException,
+      );
       final input = packet('example.txt', 7);
-      expect(() => parseShareRequest(Uint8List.fromList([...input, ...wireInteger(1, 1)])), throwsFormatException);
+      expect(
+        () => parseShareRequest(
+          Uint8List.fromList([...input, ...wireInteger(1, 1)]),
+        ),
+        throwsFormatException,
+      );
       for (var end = 0; end < input.length; end++) {
-        expect(() => parseShareRequest(input.sublist(0, end)), throwsFormatException);
+        expect(
+          () => parseShareRequest(input.sublist(0, end)),
+          throwsFormatException,
+        );
       }
     });
   });
@@ -213,7 +265,18 @@ void main() {
     test('valid name rules', () {
       expect(validName('sample.txt'), isTrue);
       expect(validName('中文 文件.txt'), isTrue);
-      for (final bad in ['', '.', '..', '../escape', '/absolute', 'a/b', 'a\\b', 'C:drive', 'nul\u0000name', 'a' * 241]) {
+      for (final bad in [
+        '',
+        '.',
+        '..',
+        '../escape',
+        '/absolute',
+        'a/b',
+        'a\\b',
+        'C:drive',
+        'nul\u0000name',
+        'a' * 241,
+      ]) {
         expect(validName(bad), isFalse, reason: bad);
       }
     });
@@ -221,7 +284,11 @@ void main() {
     test('interrupted or corrupt files stay unpublished and existing files survive', () async {
       final root = await Directory.systemTemp.createTemp('hc-store-');
       try {
-        final incomplete = await IncomingFile.create(root.path, 'sample.txt', 6);
+        final incomplete = await IncomingFile.create(
+          root.path,
+          'sample.txt',
+          6,
+        );
         await incomplete.write('abc'.codeUnits);
         expect(incomplete.received, 3);
         await expectLater(incomplete.commit(), throwsFormatException);
@@ -229,9 +296,15 @@ void main() {
         expect(root.listSync().length, 0);
 
         final corrupt = await IncomingFile.create(root.path, 'sample.txt', 3);
-        await expectLater(corrupt.write('abcd'.codeUnits), throwsFormatException);
+        await expectLater(
+          corrupt.write('abcd'.codeUnits),
+          throwsFormatException,
+        );
         await corrupt.write('abc'.codeUnits);
-        await expectLater(corrupt.commit(expectedSha256: List.filled(32, 0)), throwsFormatException);
+        await expectLater(
+          corrupt.commit(expectedSha256: List.filled(32, 0)),
+          throwsFormatException,
+        );
         await corrupt.abort();
         expect(root.listSync().length, 0);
 
@@ -239,10 +312,15 @@ void main() {
         final ok = await IncomingFile.create(root.path, 'sample.txt', 3);
         await ok.write('a'.codeUnits);
         await ok.write('bc'.codeUnits);
-        final saved = await ok.commit(expectedSha256: sha256Bytes('abc'.codeUnits));
+        final saved = await ok.commit(
+          expectedSha256: sha256Bytes('abc'.codeUnits),
+        );
         expect(saved, '${root.path}/sample (1).txt');
         expect(await File(saved).readAsString(), 'abc');
-        expect(await File('${root.path}/sample.txt').readAsString(), 'existing');
+        expect(
+          await File('${root.path}/sample.txt').readAsString(),
+          'existing',
+        );
         expect(root.listSync().length, 2);
       } finally {
         await root.delete(recursive: true);
@@ -261,31 +339,71 @@ void main() {
       final end = openFileRecord(key, sealFileRecord(key, 7, 14, const []));
       expect(end.data, isEmpty);
       expect(end.offset, 14);
-      expect(() => openFileRecord(List.filled(16, 0x43), record), throwsA(anything));
+      expect(
+        () => openFileRecord(List.filled(16, 0x43), record),
+        throwsA(anything),
+      );
       for (final index in [0, 6, 9, 10, 22, record.length - 1]) {
         final bad = Uint8List.fromList(record)..[index] ^= 1;
         expect(() => openFileRecord(key, bad), throwsA(anything));
       }
       for (var endIdx = 0; endIdx < record.length; endIdx++) {
-        expect(() => openFileRecord(key, record.sublist(0, endIdx)), throwsA(anything));
+        expect(
+          () => openFileRecord(key, record.sublist(0, endIdx)),
+          throwsA(anything),
+        );
       }
     });
 
     test('receiver requires identity order and authenticated end before publication', () async {
       final dir = await Directory.systemTemp.createTemp('hc-fstream-');
       try {
-        final receiver = await FileStreamReceiver.create(7, dir.path, 'sample.bin', 4);
-        await expectLater(receiver.push(FileStreamChunk(8, 0, Uint8List(0))), throwsA(anything));
-        await expectLater(receiver.push(FileStreamChunk(7, 1, Uint8List.fromList('data'.codeUnits))), throwsA(anything));
-        expect(await receiver.push(FileStreamChunk(7, 0, Uint8List.fromList('data'.codeUnits))), isFalse);
+        final receiver = await FileStreamReceiver.create(
+          7,
+          dir.path,
+          'sample.bin',
+          4,
+        );
+        await expectLater(
+          receiver.push(FileStreamChunk(8, 0, Uint8List(0))),
+          throwsA(anything),
+        );
+        await expectLater(
+          receiver.push(
+            FileStreamChunk(7, 1, Uint8List.fromList('data'.codeUnits)),
+          ),
+          throwsA(anything),
+        );
+        expect(
+          await receiver.push(
+            FileStreamChunk(7, 0, Uint8List.fromList('data'.codeUnits)),
+          ),
+          isFalse,
+        );
         expect(File('${dir.path}/sample.bin').existsSync(), isFalse);
-        expect(await receiver.push(FileStreamChunk(7, 4, Uint8List(0))), isTrue);
+        expect(
+          await receiver.push(FileStreamChunk(7, 4, Uint8List(0))),
+          isTrue,
+        );
         expect(await File('${dir.path}/sample.bin').readAsString(), 'data');
-        await expectLater(receiver.push(FileStreamChunk(7, 4, Uint8List(0))), throwsA(anything));
+        await expectLater(
+          receiver.push(FileStreamChunk(7, 4, Uint8List(0))),
+          throwsA(anything),
+        );
 
-        final partial = await FileStreamReceiver.create(9, dir.path, 'partial.bin', 5);
-        await partial.push(FileStreamChunk(9, 0, Uint8List.fromList('x'.codeUnits)));
-        await expectLater(partial.push(FileStreamChunk(9, 1, Uint8List(0))), throwsA(anything));
+        final partial = await FileStreamReceiver.create(
+          9,
+          dir.path,
+          'partial.bin',
+          5,
+        );
+        await partial.push(
+          FileStreamChunk(9, 0, Uint8List.fromList('x'.codeUnits)),
+        );
+        await expectLater(
+          partial.push(FileStreamChunk(9, 1, Uint8List(0))),
+          throwsA(anything),
+        );
         expect(File('${dir.path}/partial.bin').existsSync(), isFalse);
         await partial.abort();
       } finally {

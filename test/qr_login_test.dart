@@ -10,9 +10,9 @@ import 'package:hyperconnect_flutter/src/clipboard/clipboard_backend.dart';
 import 'package:hyperconnect_flutter/src/core/bytes.dart';
 import 'package:hyperconnect_flutter/src/core/crypto.dart';
 import 'package:hyperconnect_flutter/src/core/http_client.dart';
-import 'package:hyperconnect_flutter/src/pairing/adb.dart';
 import 'package:hyperconnect_flutter/src/rpc/rpc_client.dart';
 import 'package:hyperconnect_flutter/src/runtime.dart';
+
 import 'support/fakes.dart';
 
 final String qrSsecurity = b64Std(utf8.encode('qr-secret-key-0123'));
@@ -21,32 +21,31 @@ const String qrPassToken = 'qr-pass-token';
 const String qrCUid = 'qr-c-user';
 const String qrServiceToken = 'qr-service-token';
 const String qrLpUrl = 'https://c3.lp.account.xiaomi.com/lp/s?k=lp_test';
-const String qrImageUrl = 'https://account.xiaomi.com/pass/qr/login?ticket=lp_test&sid=miconnect&_qrsize=480';
+const String qrImageUrl =
+    'https://account.xiaomi.com/pass/qr/login?ticket=lp_test&sid=miconnect&_qrsize=480';
 const String qrLoginUrl =
     'https://c3.account.xiaomi.com/longPolling/login?ticket=lp_test&dc=c3&sid=miconnect';
 
-final Uint8List qrPng = Uint8List.fromList([137, 80, 78, 71, 13, 10, 26, 10, 1, 2, 3, 4]);
+final Uint8List qrPng = Uint8List.fromList([
+  137,
+  80,
+  78,
+  71,
+  13,
+  10,
+  26,
+  10,
+  1,
+  2,
+  3,
+  4,
+]);
 
-String qrStartJson() => '&&&START&&&${jsonEncode({
-      'loginUrl': qrLoginUrl,
-      'qr': qrImageUrl,
-      'qrTips': '可使用小米手机扫码登录',
-      'lp': qrLpUrl,
-      'timeout': 300,
-      'code': 0,
-      'result': 'ok',
-    })}';
+String qrStartJson() =>
+    '&&&START&&&${jsonEncode({'loginUrl': qrLoginUrl, 'qr': qrImageUrl, 'qrTips': '可使用小米手机扫码登录', 'lp': qrLpUrl, 'timeout': 300, 'code': 0, 'result': 'ok'})}';
 
-String qrConfirmedJson() => '&&&START&&&${jsonEncode({
-      'code': 0,
-      'desc': 'success',
-      'userId': int.parse(qrUserId),
-      'passToken': qrPassToken,
-      'cUserId': qrCUid,
-      'ssecurity': qrSsecurity,
-      'nonce': 1234567890123456789,
-      'location': 'https://sts.example/check?foo=bar',
-    })}';
+String qrConfirmedJson() =>
+    '&&&START&&&${jsonEncode({'code': 0, 'desc': 'success', 'userId': int.parse(qrUserId), 'passToken': qrPassToken, 'cUserId': qrCUid, 'ssecurity': qrSsecurity, 'nonce': 1234567890123456789, 'location': 'https://sts.example/check?foo=bar'})}';
 
 HttpResponseData encryptedApiResponse(String plaintext, MockHttpRequest req) {
   final form = Uri.splitQueryString(utf8.decode(req.body!));
@@ -84,7 +83,11 @@ void main() {
       },
       (req) async {
         expect(req.url, qrLpUrl);
-        return HttpResponseData(status: 500, body: Uint8List(0), setCookies: const []);
+        return HttpResponseData(
+          status: 500,
+          body: Uint8List(0),
+          setCookies: const [],
+        );
       },
       (req) async {
         expect(req.url, qrLpUrl);
@@ -97,7 +100,9 @@ void main() {
       (req) async {
         final uri = Uri.parse(req.url);
         expect(uri.host, 'sts.example');
-        final expectedSign = b64Std(sha1Bytes(utf8.encode('nonce=1234567890123456789&$qrSsecurity')));
+        final expectedSign = b64Std(
+          sha1Bytes(utf8.encode('nonce=1234567890123456789&$qrSsecurity')),
+        );
         expect(uri.queryParameters['clientSign'], expectedSign);
         return HttpResponseData(
           status: 200,
@@ -131,17 +136,19 @@ void main() {
       var clock = DateTime(2026, 1, 1, 12);
       final transport = MockHttpTransport([
         (req) async => HttpResponseData(
-              status: 200,
-              body: utf8.encode(qrStartJson()),
-              setCookies: const [],
-            ),
-        (req) async => HttpResponseData(status: 200, body: qrPng, setCookies: const []),
+          status: 200,
+          body: utf8.encode(qrStartJson()),
+          setCookies: const [],
+        ),
+        (req) async =>
+            HttpResponseData(status: 200, body: qrPng, setCookies: const []),
         (req) async => HttpResponseData(
-              status: 200,
-              body: utf8.encode(qrStartJson()),
-              setCookies: const [],
-            ),
-        (req) async => HttpResponseData(status: 200, body: qrPng, setCookies: const []),
+          status: 200,
+          body: utf8.encode(qrStartJson()),
+          setCookies: const [],
+        ),
+        (req) async =>
+            HttpResponseData(status: 200, body: qrPng, setCookies: const []),
       ]);
       final client = AccountClient(transport);
       final manager = AccountManager(dataDir: dir.path, client: client);
@@ -172,16 +179,17 @@ void main() {
     final receiveDir = '${dir.path}/dl';
     final transport = MockHttpTransport([
       (req) async => HttpResponseData(
-            status: 200,
-            body: utf8.encode(qrStartJson()),
-            setCookies: const [],
-          ),
-      (req) async => HttpResponseData(status: 200, body: qrPng, setCookies: const []),
+        status: 200,
+        body: utf8.encode(qrStartJson()),
+        setCookies: const [],
+      ),
+      (req) async =>
+          HttpResponseData(status: 200, body: qrPng, setCookies: const []),
       (req) async => HttpResponseData(
-            status: 200,
-            body: utf8.encode(qrConfirmedJson()),
-            setCookies: const [],
-          ),
+        status: 200,
+        body: utf8.encode(qrConfirmedJson()),
+        setCookies: const [],
+      ),
       (req) async {
         expect(Uri.parse(req.url).host, 'sts.example');
         return HttpResponseData(
@@ -195,7 +203,9 @@ void main() {
         return encryptedApiResponse(
           jsonEncode({
             'code': 0,
-            'result': {'cert': '-----BEGIN CERTIFICATE-----\nLV2\n-----END CERTIFICATE-----\n'},
+            'result': {
+              'cert': '-----BEGIN CERTIFICATE-----\nLV2\n-----END CERTIFICATE-----\n',
+            },
           }),
           req,
         );
@@ -205,7 +215,9 @@ void main() {
         return encryptedApiResponse(
           jsonEncode({
             'code': 0,
-            'result': {'cert': '-----BEGIN CERTIFICATE-----\nDEV\n-----END CERTIFICATE-----\n'},
+            'result': {
+              'cert': '-----BEGIN CERTIFICATE-----\nDEV\n-----END CERTIFICATE-----\n',
+            },
           }),
           req,
         );
@@ -216,7 +228,6 @@ void main() {
       receiveDir: receiveDir,
       socketPath: socketPath,
       http: transport,
-      adbService: AdbService(runner: FakeAdbRunner()),
       clipboardBackend: MemoryClipboardBackend(),
       mdnsBrowser: fakeMdnsBrowser(),
     );
@@ -230,7 +241,8 @@ void main() {
       expect(base64Decode(start['qrImageBase64'] as String), qrPng);
       expect(start['loginUrl'], qrLoginUrl);
 
-      final result = await client.call('account.qrPoll', {'sessionId': sid}) as Map;
+      final result =
+          await client.call('account.qrPoll', {'sessionId': sid}) as Map;
       expect(result['status'], 'confirmed');
       final account = result['account'] as Map;
       expect(account['loggedIn'], isTrue);
@@ -243,14 +255,18 @@ void main() {
       expect(File('$dataDir/device.json').existsSync(), isTrue);
       expect(File('$dataDir/device-cert.pem').existsSync(), isTrue);
       expect(File('$dataDir/lv2-cert.pem').existsSync(), isTrue);
-      final sessionJson = jsonDecode(File('$dataDir/session.json').readAsStringSync()) as Map;
+      final sessionJson =
+          jsonDecode(File('$dataDir/session.json').readAsStringSync()) as Map;
       expect(sessionJson['userId'], qrUserId);
       expect(sessionJson['serviceToken'], qrServiceToken);
 
       // Second poll for the consumed session reports expired, not a crash.
-      final again = await client.call('account.qrPoll', {'sessionId': sid}) as Map;
+      final again =
+          await client.call('account.qrPoll', {'sessionId': sid}) as Map;
       expect(again['status'], 'expired');
-      expect(await client.call('account.qrCancel', {'sessionId': sid}), {'accepted': true});
+      expect(await client.call('account.qrCancel', {'sessionId': sid}), {
+        'accepted': true,
+      });
 
       // Logout clears in-memory account state.
       final loggedOut = await client.call('account.logout') as Map;

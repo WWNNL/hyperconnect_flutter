@@ -22,11 +22,23 @@ String shareMimeForName(String name) {
     'pdf' => 'application/pdf',
     'zip' => 'application/zip',
     'doc' => 'application/msword',
-    'docx' => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    'xlsx' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    'docx' =>
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'xlsx' =>
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     'pptx' => 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
     'txt' || 'md' || 'log' => 'text/plain',
-    'mp4' => 'video/mp4',
+    'mp4' || 'm4v' => 'video/mp4',
+    'mov' => 'video/quicktime',
+    'mkv' => 'video/x-matroska',
+    'webm' => 'video/webm',
+    'avi' => 'video/x-msvideo',
+    'wmv' => 'video/x-ms-wmv',
+    'flv' => 'video/x-flv',
+    '3gp' => 'video/3gpp',
+    'ts' || 'm2ts' => 'video/mp2t',
+    'mpg' || 'mpeg' => 'video/mpeg',
+    'ogv' => 'video/ogg',
     'mp3' => 'audio/mpeg',
     _ => 'application/octet-stream',
   };
@@ -95,14 +107,16 @@ class ShareOffer {
           await opened.raf.close();
           throw const FormatException('Offered files exceed size limit');
         }
-        files.add(ShareSource(
-          path: path,
-          raf: opened.raf,
-          stamp: opened.stamp,
-          name: name,
-          size: size,
-          mime: shareMimeForName(name),
-        ));
+        files.add(
+          ShareSource(
+            path: path,
+            raf: opened.raf,
+            stamp: opened.stamp,
+            name: name,
+            size: size,
+            mime: shareMimeForName(name),
+          ),
+        );
       }
     } catch (_) {
       for (final f in files) {

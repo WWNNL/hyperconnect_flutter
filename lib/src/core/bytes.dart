@@ -66,13 +66,22 @@ Uint8List concatBytes(List<List<int>> parts) {
   return out;
 }
 
-Uint8List u16be(int value) => Uint8List.fromList([(value >> 8) & 0xff, value & 0xff]);
+Uint8List u16be(int value) =>
+    Uint8List.fromList([(value >> 8) & 0xff, value & 0xff]);
 
-Uint8List u32be(int value) =>
-    Uint8List.fromList([(value >> 24) & 0xff, (value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff]);
+Uint8List u32be(int value) => Uint8List.fromList([
+  (value >> 24) & 0xff,
+  (value >> 16) & 0xff,
+  (value >> 8) & 0xff,
+  value & 0xff,
+]);
 
-Uint8List u32le(int value) =>
-    Uint8List.fromList([value & 0xff, (value >> 8) & 0xff, (value >> 16) & 0xff, (value >> 24) & 0xff]);
+Uint8List u32le(int value) => Uint8List.fromList([
+  value & 0xff,
+  (value >> 8) & 0xff,
+  (value >> 16) & 0xff,
+  (value >> 24) & 0xff,
+]);
 
 Uint8List u64be(int value) {
   final out = Uint8List(8);
@@ -88,13 +97,20 @@ Uint8List i64be(int value) {
   return out;
 }
 
-int readU16be(List<int> data, int offset) => (data[offset] << 8) | data[offset + 1];
+int readU16be(List<int> data, int offset) =>
+    (data[offset] << 8) | data[offset + 1];
 
 int readU32be(List<int> data, int offset) =>
-    (data[offset] << 24) | (data[offset + 1] << 16) | (data[offset + 2] << 8) | data[offset + 3];
+    (data[offset] << 24) |
+    (data[offset + 1] << 16) |
+    (data[offset + 2] << 8) |
+    data[offset + 3];
 
 int readU32le(List<int> data, int offset) =>
-    data[offset] | (data[offset + 1] << 8) | (data[offset + 2] << 16) | (data[offset + 3] << 24);
+    data[offset] |
+    (data[offset + 1] << 8) |
+    (data[offset + 2] << 16) |
+    (data[offset + 3] << 24);
 
 BigInt bytesToBigInt(List<int> bytes) {
   var result = BigInt.zero;

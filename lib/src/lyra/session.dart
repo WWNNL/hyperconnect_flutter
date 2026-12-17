@@ -136,7 +136,8 @@ class LyraSession {
   final ShareQueue shareQueue;
   final SessionTimings timings;
   final void Function(LyraSessionEvent event) onEvent;
-  final Future<UdpSocketLike> Function(InternetAddress bind, int port)? socketFactory;
+  final Future<UdpSocketLike> Function(InternetAddress bind, int port)?
+  socketFactory;
 
   bool _stopped = false;
   bool _finished = false;
@@ -212,7 +213,9 @@ class LyraSession {
       auth: auth,
       deviceName: config.deviceName,
     );
-    final bindAddr = target.isIpv4 ? InternetAddress.anyIPv4 : InternetAddress.anyIPv6;
+    final bindAddr = target.isIpv4
+        ? InternetAddress.anyIPv4
+        : InternetAddress.anyIPv6;
     final socket = socketFactory != null
         ? await socketFactory!(bindAddr, 0)
         : await IoUdpSocket.bind(bindAddr, 0);
@@ -299,7 +302,10 @@ class LyraSession {
       _lastShareScan = DateTime.now();
       final request = await shareQueue.nextFor(target);
       if (request != null) {
-        final sender = ShareSender(request: request);
+        final sender = ShareSender(
+          request: request,
+          deviceName: config.deviceName,
+        );
         _sender = sender;
         try {
           final inner = syncReplyForService(
@@ -308,11 +314,9 @@ class LyraSession {
             uid: config.session.userId,
             service: phoneShareService,
           );
-          _transport?.sendBody(logicalPlainPacket(
-            source: 2,
-            nonce: sender.nonce,
-            inner: inner,
-          ));
+          _transport?.sendBody(
+            logicalPlainPacket(source: 2, nonce: sender.nonce, inner: inner),
+          );
         } catch (e) {
           request.fail(e.toString());
           shareQueue.cleanupCancel(request.operationId);
@@ -335,12 +339,14 @@ class LyraSession {
         if (manifest != null) {
           final op = 'recv-${hexLower(randomBytes(8))}';
           _incomingOpId = op;
-          onEvent(SessionIncomingStarted(
-            operationId: op,
-            fileName: manifest.firstName,
-            fileCount: manifest.fileCount,
-            totalSize: manifest.totalSize,
-          ));
+          onEvent(
+            SessionIncomingStarted(
+              operationId: op,
+              fileName: manifest.firstName,
+              fileCount: manifest.fileCount,
+              totalSize: manifest.totalSize,
+            ),
+          );
         }
         final progress = probe.takeProgress();
         if (progress != null) {
@@ -483,9 +489,13 @@ class LyraSession {
         ...wireInteger(2, 5),
         ...wireMessage(7, heartbeat),
       ]);
-      _transport!.sendBody(lyraFrame(9, wireMessage(2, wireMessage(2, physical))));
+      _transport!.sendBody(
+        lyraFrame(9, wireMessage(2, wireMessage(2, physical))),
+      );
     } catch (_) {}
-    if ((message[0] == 0x29 || message[0] == 0x21) && message.length >= 34 && key != null) {
+    if ((message[0] == 0x29 || message[0] == 0x21) &&
+        message.length >= 34 &&
+        key != null) {
       await _handleModulePayload(message, key);
     }
   }
@@ -544,13 +554,15 @@ class LyraSession {
         sender.peerId = incoming.peerId;
         _fileConnection = (peerId: incoming.peerId, nonce: incoming.nonce);
         _fileService = phoneShareService;
-        _transport!.sendBody(logicalPacket(
-          source: 2,
-          destination: incoming.peerId,
-          nonce: incoming.nonce,
-          sessionKey: key,
-          inner: sender.logicalRequest(),
-        ));
+        _transport!.sendBody(
+          logicalPacket(
+            source: 2,
+            destination: incoming.peerId,
+            nonce: incoming.nonce,
+            sessionKey: key,
+            inner: sender.logicalRequest(),
+          ),
+        );
         return;
       }
     }
@@ -581,7 +593,9 @@ class LyraSession {
           ...wireInteger(3, incoming.nonce),
           ...wireMessage(5, inner),
         ]);
-        _transport!.sendBody(lyraFrame(17, wireMessage(2, wireMessage(1, response))));
+        _transport!.sendBody(
+          lyraFrame(17, wireMessage(2, wireMessage(1, response))),
+        );
         _fileConnection = (peerId: incoming.peerId, nonce: incoming.nonce);
       }
     }
@@ -615,7 +629,9 @@ class LyraSession {
             if (_incomingOpId != null) {
               final op = _incomingOpId!;
               _incomingOpId = null;
-              onEvent(SessionIncomingFailed(op, 'Peer closed channel (code $code)'));
+              onEvent(
+                SessionIncomingFailed(op, 'Peer closed channel (code $code)'),
+              );
             }
           }
           await _dropProbe();
@@ -632,7 +648,11 @@ class LyraSession {
     }
     final Uint8List plaintext;
     try {
-      plaintext = aesGcmDecrypt(key, encrypted.sublist(0, 12), encrypted.sublist(12));
+      plaintext = aesGcmDecrypt(
+        key,
+        encrypted.sublist(0, 12),
+        encrypted.sublist(12),
+      );
     } catch (_) {
       throw const FormatException('Logical frame auth failed');
     }
@@ -646,17 +666,21 @@ class LyraSession {
         ...wireMessage(4, const []),
       ]);
       _transport!.sendBody(logicalEncrypted(body, key, ack));
-      _transport!.sendBody(networkingProbe(
-        deviceName: config.deviceName,
-        mitalkId: config.mitalkId,
-        did4: config.didBytes,
-        uid: config.session.userId,
-        devicePrivateScalar: config.devicePrivateScalar,
-        deviceCertDer: config.deviceCertDer,
-        sessionKey: key,
-      ));
+      _transport!.sendBody(
+        networkingProbe(
+          deviceName: config.deviceName,
+          mitalkId: config.mitalkId,
+          did4: config.didBytes,
+          uid: config.session.userId,
+          devicePrivateScalar: config.devicePrivateScalar,
+          deviceCertDer: config.deviceCertDer,
+          sessionKey: key,
+        ),
+      );
       _networkReady = true;
-      stderr.writeln('[hyperconnect] session ${target.toString()} network ready (deviceName=${config.deviceName})');
+      stderr.writeln(
+        '[hyperconnect] session ${target.toString()} network ready (deviceName=${config.deviceName})',
+      );
       onEvent(const SessionConnected());
       return;
     }
@@ -665,7 +689,9 @@ class LyraSession {
       if (conn == null ||
           _optNumber(logical, 1) != conn.peerId ||
           _optNumber(logical, 3) != conn.nonce) {
-        throw const FormatException('Unexpected file-channel connection identity');
+        throw const FormatException(
+          'Unexpected file-channel connection identity',
+        );
       }
       final outgoing = _sender;
       if (outgoing != null) {
@@ -685,18 +711,15 @@ class LyraSession {
           ...wireMessage(4, const []),
         ]);
         _transport!.sendBody(logicalEncrypted(body, key, ack));
-        final payload = <int>[
-          outgoing.peerId!,
-          0,
-          ...outgoing.portRequest(),
-        ];
+        final payload = <int>[outgoing.peerId!, 0, ...outgoing.portRequest()];
         _transport!.sendBody(lyraFrame(0x29, payload));
         return;
       }
       if (_optNumber(plaintext, 1) == 1) {
         final request = nestedField(plaintext, [2]);
         final serviceBytes = nestedField(request, [2]);
-        if (_fileService == null || !constantTimeEquals(utf8.encode(_fileService!), serviceBytes)) {
+        if (_fileService == null ||
+            !constantTimeEquals(utf8.encode(_fileService!), serviceBytes)) {
           throw const FormatException('Unexpected file-channel service');
         }
         _filePortBinding = PortBinding.fromUserInfo(nestedField(request, [3]));
@@ -711,12 +734,18 @@ class LyraSession {
   }
 
   Future<void> _handleModulePayload(Uint8List message, List<int> key) async {
-    stderr.writeln('[hyperconnect] rx frame kind=0x${message[0].toRadixString(16)} len=${message.length} head=${message.sublist(4, 8).toList()}');
+    stderr.writeln(
+      '[hyperconnect] rx frame kind=0x${message[0].toRadixString(16)} len=${message.length} head=${message.sublist(4, 8).toList()}',
+    );
     if (message[0] == 0x21) {
       if (message.length < 4 + 2 + 28 || message[4] != 1) return;
       final payload = message.sublist(5);
       try {
-        final plaintext = aesGcmDecrypt(key, payload.sublist(0, 12), payload.sublist(12));
+        final plaintext = aesGcmDecrypt(
+          key,
+          payload.sublist(0, 12),
+          payload.sublist(12),
+        );
         await _handleDecryptedNetworking(plaintext);
       } catch (_) {}
       return;
@@ -784,11 +813,7 @@ class LyraSession {
           probe.serveClipboard(offer);
         }
         final response = portResponse(request, 1, probe.port);
-        final payload = <int>[
-          _fileConnection!.peerId,
-          0,
-          ...response,
-        ];
+        final payload = <int>[_fileConnection!.peerId, 0, ...response];
         _transport!.sendBody(lyraFrame(0x29, payload));
         _portProbe = probe;
       }
@@ -798,7 +823,11 @@ class LyraSession {
       final Uint8List plaintext;
       if (message[5] == 1) {
         try {
-          plaintext = aesGcmDecrypt(key, message.sublist(6, 18), message.sublist(18));
+          plaintext = aesGcmDecrypt(
+            key,
+            message.sublist(6, 18),
+            message.sublist(18),
+          );
         } catch (_) {
           throw const FormatException('Networking payload auth failed');
         }
@@ -816,11 +845,15 @@ class LyraSession {
     }
     final ev = parseClipboardEvent(plaintext);
     if (ev == null) {
-      stderr.writeln('[hyperconnect] rx networking plaintext (${plaintext.length} bytes) not clipboard/peer: ${plaintext.length > 48 ? plaintext.sublist(0, 48).toList() : plaintext.toList()}');
+      stderr.writeln(
+        '[hyperconnect] rx networking plaintext (${plaintext.length} bytes) not clipboard/peer: ${plaintext.length > 48 ? plaintext.sublist(0, 48).toList() : plaintext.toList()}',
+      );
     }
     if (ev is ClipboardTextEvent) {
       if (_lastText != ev.text) {
-        stderr.writeln('[hyperconnect] phone clipboard -> pc (${utf8.encode(ev.text).length} bytes)');
+        stderr.writeln(
+          '[hyperconnect] phone clipboard -> pc (${utf8.encode(ev.text).length} bytes)',
+        );
         await _closeClipboardOffer();
         if (_fileService != null && isClipboardService(_fileService!)) {
           await _dropProbe();
@@ -847,10 +880,14 @@ class LyraSession {
         final payload = clipboardTextPayload(text, _sequence);
         if (payload != null) {
           transport.sendBody(encryptedPayload(key, payload));
-          stderr.writeln('[hyperconnect] clipboard -> phone (${utf8.encode(text).length} bytes, seq=$_sequence)');
+          stderr.writeln(
+            '[hyperconnect] clipboard -> phone (${utf8.encode(text).length} bytes, seq=$_sequence)',
+          );
           onEvent(SessionClipboardSent(utf8.encode(text).length));
         } else {
-          stderr.writeln('[hyperconnect] clipboard text skipped (empty or >3072 bytes)');
+          stderr.writeln(
+            '[hyperconnect] clipboard text skipped (empty or >3072 bytes)',
+          );
         }
         _lastText = text;
       case ClipboardImage(:final name, :final bytes):

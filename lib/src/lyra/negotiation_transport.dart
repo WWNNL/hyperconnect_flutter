@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-
 const int negotiationMtu = 1200;
 const int negotiationLimit = 131072;
 const int negotiationWindow = 128;
@@ -21,7 +20,13 @@ class WireSegment {
   });
 }
 
-Uint8List wirePacket(int command, int timestamp, int sequence, int next, List<int> body) {
+Uint8List wirePacket(
+  int command,
+  int timestamp,
+  int sequence,
+  int next,
+  List<int> body,
+) {
   final out = Uint8List(24 + body.length);
   final bd = ByteData.sublistView(out);
   bd.setUint32(0, 0x12345678, Endian.little);
@@ -51,13 +56,15 @@ List<WireSegment>? wireSegments(List<int> raw) {
     if (length < 0) return null;
     final end = p + 24 + length;
     if (end > input.length) return null;
-    result.add(WireSegment(
-      command: command,
-      fragment: input[p + 5],
-      timestamp: bd.getUint32(p + 8, Endian.little),
-      sequence: bd.getUint32(p + 12, Endian.little),
-      body: Uint8List.sublistView(input, p + 24, end),
-    ));
+    result.add(
+      WireSegment(
+        command: command,
+        fragment: input[p + 5],
+        timestamp: bd.getUint32(p + 8, Endian.little),
+        sequence: bd.getUint32(p + 12, Endian.little),
+        body: Uint8List.sublistView(input, p + 24, end),
+      ),
+    );
     p = end;
   }
   return result;
@@ -86,7 +93,7 @@ class NegotiationTransport {
   late DateTime _lastPeerPacket = _start;
 
   NegotiationTransport(this._sendRaw, {DateTime Function()? now})
-      : _now = now ?? DateTime.now;
+    : _now = now ?? DateTime.now;
 
   DateTime get lastPeerActivity => _lastPeerPacket;
 
@@ -120,7 +127,9 @@ class NegotiationTransport {
     final bytes = body is Uint8List ? body : Uint8List.fromList(body);
     for (var i = 0; i < count; i++) {
       final start = i * chunkSize;
-      final end = start + chunkSize > bytes.length ? bytes.length : start + chunkSize;
+      final end = start + chunkSize > bytes.length
+          ? bytes.length
+          : start + chunkSize;
       _outbound[_sendNext] = _Outbound(
         Uint8List.sublistView(bytes, start, end),
         count - i - 1,
@@ -166,14 +175,18 @@ class NegotiationTransport {
               s.sequence - _receiveNext < negotiationWindow) {
             if (s.sequence >= _receiveNext) {
               if (s.body.length > 4096 || s.fragment >= 128) {
-                throw const FormatException('Peer segment exceeds negotiation window');
+                throw const FormatException(
+                  'Peer segment exceeds negotiation window',
+                );
               }
               var buffered = 0;
               for (final v in _incoming.values) {
                 buffered += v.body.length;
               }
               if (buffered + s.body.length > negotiationLimit) {
-                throw const FormatException('Peer receive buffer exceeds negotiation limit');
+                throw const FormatException(
+                  'Peer receive buffer exceeds negotiation limit',
+                );
               }
               _incoming.putIfAbsent(
                 s.sequence,
@@ -183,10 +196,14 @@ class NegotiationTransport {
             while (_incoming.containsKey(_receiveNext)) {
               final entry = _incoming.remove(_receiveNext)!;
               if (_fragmentsLeft != null && entry.fragment != _fragmentsLeft) {
-                throw const FormatException('Invalid negotiation fragment sequence');
+                throw const FormatException(
+                  'Invalid negotiation fragment sequence',
+                );
               }
               if (_partial.length + entry.body.length > negotiationLimit) {
-                throw const FormatException('Peer message exceeds negotiation limit');
+                throw const FormatException(
+                  'Peer message exceeds negotiation limit',
+                );
               }
               _partial.add(entry.body);
               _receiveNext++;

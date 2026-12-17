@@ -38,8 +38,6 @@ class DeviceEntry {
 
 class DeviceRegistry {
   final Map<HostPort, DeviceEntry> _devices = {};
-  bool adbAnyReady = false;
-  List<String> adbReadyIps = [];
   String? selectedDeviceId;
 
   Iterable<DeviceEntry> get entries => _devices.values;
@@ -47,16 +45,6 @@ class DeviceRegistry {
   bool get isEmpty => _devices.isEmpty;
 
   DeviceEntry? entryAt(HostPort addr) => _devices[addr];
-
-  void updateAdb({required bool anyReady, required List<String> readyIps}) {
-    adbAnyReady = anyReady;
-    adbReadyIps = List.of(readyIps);
-  }
-
-  bool _adbReadyFor(DeviceEntry d) {
-    if (!d.online) return false;
-    return adbAnyReady || adbReadyIps.contains(d.addr.ip);
-  }
 
   /// Inserts or updates a device from authenticated peer capabilities, dedup by peer id.
   void upsertPeer({
@@ -109,7 +97,6 @@ class DeviceRegistry {
 
   Map<String, dynamic> deviceJson(DeviceEntry d, int index, bool hasSelected) {
     final selected = hasSelected ? selectedDeviceId == d.id : index == 0;
-    final adbReady = _adbReadyFor(d);
     final clipboard = d.online && d.sameAccount;
     return {
       'id': d.id,
@@ -117,36 +104,22 @@ class DeviceRegistry {
       'type': d.deviceType,
       'addr': d.addr.toString(),
       'online': d.online,
-      'adbReady': adbReady,
-      'adbState': adbReady ? 'ready' : 'unpaired',
       'selected': selected,
       'sameAccount': d.sameAccount,
       'interconnectEligible': d.sameAccount,
       'connectionState': d.online ? 'connected' : 'offline',
-      'statusLabel': selectedStatusLabel(d, adbReady),
+      'statusLabel': selectedStatusLabel(d),
       'modelCode': d.deviceType,
       'modelName': d.modelName,
       'marketName': d.modelName,
-      'capabilities': {
-        'fileTransfer': d.canShare,
-        'sharedDesktop': false,
-        'screenMirroring': false,
-        'networkCollaboration': false,
-        'keyboardMouseShare': false,
-        'hotspot': false,
-        'clipboard': clipboard,
-        'recentApps': false,
-        'distributedCamera': false,
-        'padExtension': false,
-      },
+      'capabilities': {'fileTransfer': d.canShare, 'clipboard': clipboard},
     };
   }
 
-  String selectedStatusLabel(DeviceEntry d, bool adbReady) {
+  String selectedStatusLabel(DeviceEntry d) {
     if (!d.online) return '离线';
-    if (adbReady) return '局域网连接 · 投屏已就绪';
-    if (d.canShare) return '局域网连接（投屏未配对）';
-    return '仅互传/剪贴板（投屏未配对）';
+    if (d.canShare) return '已连接';
+    return '已连接（仅剪贴板）';
   }
 
   List<Map<String, dynamic>> deviceListJson() {

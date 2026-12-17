@@ -27,6 +27,7 @@ class _OutStream {
 /// Initiating side of miLyraShareTransfer file sharing.
 class ShareSender {
   final ShareRequest request;
+  final String deviceName;
   final DateTime Function() _now;
   late final int nonce;
   late final Uint8List key;
@@ -54,8 +55,11 @@ class ShareSender {
   final BytesAssembler _assembler = BytesAssembler();
   bool complete = false;
 
-  ShareSender({required this.request, DateTime Function()? now})
-      : _now = now ?? DateTime.now {
+  ShareSender({
+    required this.request,
+    required this.deviceName,
+    DateTime Function()? now,
+  }) : _now = now ?? DateTime.now {
     nonce = readU32le(randomBytes(4), 0) & 0x7fffffff;
     key = randomBytes(32);
     userKey = randomBytes(32);
@@ -88,10 +92,7 @@ class ShareSender {
       ...wireInteger(6, 128),
       ...wireInteger(7, 1),
     ]);
-    return Uint8List.fromList([
-      ...wireInteger(1, 1),
-      ...wireMessage(2, body),
-    ]);
+    return Uint8List.fromList([...wireInteger(1, 1), ...wireMessage(2, body)]);
   }
 
   Uint8List portRequest() {
@@ -158,13 +159,12 @@ class ShareSender {
   }
 
   Uint8List manifest() {
-    final localName = localDeviceName();
     final files = <({String name, int size, String id, String mime})>[];
     for (var i = 0; i < request.offer.files.length; i++) {
       final f = request.offer.files[i];
       files.add((name: f.name, size: f.size, id: 'file_id_$i', mime: f.mime));
     }
-    return buildShareRequest(deviceName: localName, task: task, files: files);
+    return buildShareRequest(deviceName: deviceName, task: task, files: files);
   }
 
   void announceStreams() {
@@ -215,7 +215,8 @@ class ShareSender {
       throw const FormatException('Wrong share request kind');
     }
     final fields = wireFields(response);
-    if (fields == null) throw const FormatException('Malformed share acceptance');
+    if (fields == null)
+      throw const FormatException('Malformed share acceptance');
     final ids = fields.where((f) => f.id == 2).toList();
     if (ids.isNotEmpty) {
       if (ids.length > 1 || ids.first is! WireBytes) {
@@ -253,14 +254,18 @@ class ShareSender {
           throw const FormatException('Duplicate share socket offer');
         }
         final offerFields = tlvNodes(inner.value);
-        if (offerFields == null) throw const FormatException('Invalid share socket offer');
+        if (offerFields == null)
+          throw const FormatException('Invalid share socket offer');
         final port = readU32be(_node(offerFields, 3, 3), 0);
         final keyBytes = _node(offerFields, 4, 5);
         if (port == 0 || keyBytes.length != 16) {
           throw const FormatException('Invalid share data port');
         }
-        final socket = await Socket.connect(_peerAddress!, port,
-            timeout: const Duration(seconds: 3));
+        final socket = await Socket.connect(
+          _peerAddress!,
+          port,
+          timeout: const Duration(seconds: 3),
+        );
         _tcp = socket;
         _dataKey = Uint8List.fromList(keyBytes);
         _tcpSub = socket.listen(
@@ -297,7 +302,9 @@ class ShareSender {
             request.complete();
             complete = true;
           } else {
-            throw const FormatException('Phone declined or cancelled file sharing');
+            throw const FormatException(
+              'Phone declined or cancelled file sharing',
+            );
           }
         }
       case (0x100, 4):
@@ -320,7 +327,8 @@ class ShareSender {
         if (f == null) throw const FormatException('Invalid stream result');
         final id = readU32be(_node(f, 1, 3), 0);
         final resultBytes = _node(f, 2, 3);
-        final result = ByteData.sublistView(resultBytes).getInt32(0, Endian.big);
+        final result = ByteData.sublistView(resultBytes)
+            .getInt32(0, Endian.big);
         if (result != 1) {
           throw FormatException('Phone failed to save share stream ($result)');
         }
@@ -335,7 +343,9 @@ class ShareSender {
         }
         if (!_savedStreams.contains(id)) _savedStreams.add(id);
       default:
-        throw FormatException('Unsupported share response ${inner.kind}/${inner.tag}');
+        throw FormatException(
+          'Unsupported share response ${inner.kind}/${inner.tag}',
+        );
     }
   }
 
@@ -383,7 +393,12 @@ class ShareSender {
               .firstOrNull;
           if (stream == null) break;
           final bytes = await request.offer.read(stream.index, stream.offset);
-          final record = sealFileRecord(dataKey, stream.id, stream.offset, bytes);
+          final record = sealFileRecord(
+            dataKey,
+            stream.id,
+            stream.offset,
+            bytes,
+          );
           stream.offset += bytes.length;
           stream.finished = bytes.isEmpty;
           _pending = record;
@@ -452,6 +467,7 @@ int handshakeControlNumber(List<int> body, int id) {
     throw const FormatException('Missing control integer');
   }
   final v = (matching.first as WireInteger).value;
-  if (v < 0 || v > 0xffffffff) throw const FormatException('Invalid control integer');
+  if (v < 0 || v > 0xffffffff)
+    throw const FormatException('Invalid control integer');
   return v;
 }

@@ -11,8 +11,7 @@ Future<File> privateSave(String path, List<int> bytes) async {
   if (!await parent.exists()) {
     await parent.create(recursive: true);
   }
-  final tempName =
-      '.miclip-${hexLower(randomBytes(8))}';
+  final tempName = '.miclip-${hexLower(randomBytes(8))}';
   final temp = File('${parent.path}/$tempName');
   try {
     final raf = await temp.open(mode: FileMode.writeOnly);

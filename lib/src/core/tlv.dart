@@ -51,7 +51,13 @@ List<TlvNode>? tlvNodes(List<int> raw) {
       _ => false,
     };
     if (!valid) return null;
-    result.add(TlvNode(kind, tag, Uint8List.sublistView(input, valueStart, valueStart + length)));
+    result.add(
+      TlvNode(
+        kind,
+        tag,
+        Uint8List.sublistView(input, valueStart, valueStart + length),
+      ),
+    );
     offset = valueStart + length;
   }
   return result;

@@ -48,7 +48,9 @@ Uint8List encodeDnsName(String name) {
     } else {
       off++;
       if (off + len > data.length) return null;
-      labels.add(utf8.decode(data.sublist(off, off + len), allowMalformed: true));
+      labels.add(
+        utf8.decode(data.sublist(off, off + len), allowMalformed: true),
+      );
       off += len;
     }
   }
@@ -129,5 +131,9 @@ DnsResponse? parseDnsResponse(List<int> raw) {
     }
     off = rdataStart + rdlen;
   }
-  return DnsResponse(aRecords: aRecords, srvRecords: srvRecords, txtRecords: txtRecords);
+  return DnsResponse(
+    aRecords: aRecords,
+    srvRecords: srvRecords,
+    txtRecords: txtRecords,
+  );
 }

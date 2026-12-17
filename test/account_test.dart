@@ -8,7 +8,11 @@ import 'package:hyperconnect_flutter/src/core/bytes.dart';
 import 'package:hyperconnect_flutter/src/core/crypto.dart';
 import 'package:hyperconnect_flutter/src/core/http_client.dart';
 
-Uint8List encryptedApiResponse(String ssecurity, String plaintext, MockHttpRequest req) {
+Uint8List encryptedApiResponse(
+  String ssecurity,
+  String plaintext,
+  MockHttpRequest req,
+) {
   final form = Uri.splitQueryString(utf8.decode(req.body!));
   final nonce = b64StdDecode(form['_nonce']!);
   final security = b64StdDecode(ssecurity);
@@ -33,22 +37,20 @@ void main() {
           status: 200,
           body: utf8.encode(
             (grantBody ??
-                '&&&START&&&${jsonEncode({
-                  'code': 0,
-                  'location': 'https://sts.example/check?foo=bar',
-                  'ssecurity': ssecurity,
-                  'nonce': 1234567890123456789,
-                  'cUserId': 'c-user-1',
-                  'userId': int.parse(userId),
-                })}'),
+                '&&&START&&&${jsonEncode({'code': 0, 'location': 'https://sts.example/check?foo=bar', 'ssecurity': ssecurity, 'nonce': 1234567890123456789, 'cUserId': 'c-user-1', 'userId': int.parse(userId)})}'),
           ),
           setCookies: ['cUserId=c-user-1; Path=/'],
         );
       },
       (req) async {
         expect(req.method, 'GET');
-        expect(req.url, contains('https://sts.example/check?foo=bar&clientSign='));
-        final expectedSign = b64Std(sha1Bytes(utf8.encode('nonce=1234567890123456789&$ssecurity')));
+        expect(
+          req.url,
+          contains('https://sts.example/check?foo=bar&clientSign='),
+        );
+        final expectedSign = b64Std(
+          sha1Bytes(utf8.encode('nonce=1234567890123456789&$ssecurity')),
+        );
         expect(Uri.parse(req.url).queryParameters['clientSign'], expectedSign);
         return HttpResponseData(
           status: 200,
@@ -60,13 +62,25 @@ void main() {
       (req) async {
         expect(req.method, 'POST');
         expect(req.headers['X-XIAOMI-PROTOCAL-FLAG'], 'PROTOCAL-HTTPS');
-        expect(req.headers['Cookie'], 'serviceToken=svc-token; cUserId=c-user-1');
+        expect(
+          req.headers['Cookie'],
+          'serviceToken=svc-token; cUserId=c-user-1',
+        );
         final form = Uri.splitQueryString(utf8.decode(req.body!));
-        expect(form.keys.toSet(), {'_nonce', 'data', 'rc4_hash__', 'signature'});
+        expect(form.keys.toSet(), {
+          '_nonce',
+          'data',
+          'rc4_hash__',
+          'signature',
+        });
         final nonce = b64StdDecode(form['_nonce']!);
         final key = sha256Bytes([...b64StdDecode(ssecurity), ...nonce]);
         final encrypted = b64StdDecode(form['data']!);
-        final plain = aesGcmDecrypt(key, encrypted.sublist(0, 12), encrypted.sublist(12));
+        final plain = aesGcmDecrypt(
+          key,
+          encrypted.sublist(0, 12),
+          encrypted.sublist(12),
+        );
         expect(utf8.decode(plain), '{}\n');
         // Verify signature formatting.
         final sigInput =
@@ -77,7 +91,9 @@ void main() {
           ssecurity,
           jsonEncode({
             'code': 0,
-            'result': {'cert': '-----BEGIN CERTIFICATE-----\nLV2\n-----END CERTIFICATE-----\n'},
+            'result': {
+              'cert': '-----BEGIN CERTIFICATE-----\nLV2\n-----END CERTIFICATE-----\n',
+            },
           }),
           req,
         );
@@ -98,7 +114,9 @@ void main() {
           ssecurity,
           jsonEncode({
             'code': 0,
-            'result': {'cert': '-----BEGIN CERTIFICATE-----\nDEV\n-----END CERTIFICATE-----\n'},
+            'result': {
+              'cert': '-----BEGIN CERTIFICATE-----\nDEV\n-----END CERTIFICATE-----\n',
+            },
           }),
           req,
         );
@@ -114,7 +132,11 @@ void main() {
       final manager = AccountManager(dataDir: dir.path, http: transport);
       final events = <Map<String, dynamic>>[];
       manager.statusChanges.listen(events.add);
-      await manager.syncAccount(loggedIn: true, userId: userId, passToken: passToken);
+      await manager.syncAccount(
+        loggedIn: true,
+        userId: userId,
+        passToken: passToken,
+      );
       await Future<void>.delayed(Duration.zero);
       expect(manager.certsReady, isTrue);
       expect(manager.certsError, isNull);
@@ -124,7 +146,9 @@ void main() {
       expect(File('${dir.path}/device-cert.pem').existsSync(), isTrue);
       expect(File('${dir.path}/lv2-cert.pem').existsSync(), isTrue);
       expect(File('${dir.path}/session.json').existsSync(), isTrue);
-      final sessionJson = jsonDecode(File('${dir.path}/session.json').readAsStringSync());
+      final sessionJson = jsonDecode(
+        File('${dir.path}/session.json').readAsStringSync(),
+      );
       expect(sessionJson['sid'], 'miconnect');
       expect(sessionJson['userId'], userId);
       expect(events.last['certsReady'], isTrue);
@@ -132,7 +156,11 @@ void main() {
       // Second sync with same credentials reuses cached session & certs (no new requests).
       final before = transport.requests.length;
       manager.certsReady = false;
-      await manager.syncAccount(loggedIn: true, userId: userId, passToken: passToken);
+      await manager.syncAccount(
+        loggedIn: true,
+        userId: userId,
+        passToken: passToken,
+      );
       expect(manager.certsReady, isTrue);
       expect(transport.requests.length, before);
     } finally {
@@ -144,7 +172,11 @@ void main() {
     final dir = await Directory.systemTemp.createTemp('hc-account-');
     try {
       final manager = AccountManager(dataDir: dir.path, http: buildTransport());
-      await manager.syncAccount(loggedIn: true, userId: userId, passToken: passToken);
+      await manager.syncAccount(
+        loggedIn: true,
+        userId: userId,
+        passToken: passToken,
+      );
       expect(manager.certsReady, isTrue);
       await manager.syncAccount(loggedIn: false);
       expect(manager.loggedIn, isFalse);

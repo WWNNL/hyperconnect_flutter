@@ -98,16 +98,24 @@ typedef _LinkNative = Int32 Function(Pointer<Utf8>, Pointer<Utf8>);
 typedef _LinkDart = int Function(Pointer<Utf8>, Pointer<Utf8>);
 
 typedef _CreateHardLinkNative = Int32 Function(
-    Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>);
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  Pointer<Void>,
+);
 typedef _CreateHardLinkDart = int Function(
-    Pointer<Utf16>, Pointer<Utf16>, Pointer<Void>);
+  Pointer<Utf16>,
+  Pointer<Utf16>,
+  Pointer<Void>,
+);
 
 /// Atomic no-overwrite publication via hard link. Returns false if destination exists.
 bool hardLinkFile(String existingPath, String newPath) {
   if (Platform.isWindows) {
     final kernel32 = DynamicLibrary.open('kernel32.dll');
-    final create = kernel32.lookupFunction<_CreateHardLinkNative, _CreateHardLinkDart>(
-        'CreateHardLinkW');
+    final create = kernel32
+        .lookupFunction<_CreateHardLinkNative, _CreateHardLinkDart>(
+          'CreateHardLinkW',
+        );
     final to = newPath.toNativeUtf16();
     final from = existingPath.toNativeUtf16();
     try {
@@ -162,7 +170,11 @@ class IncomingFile {
     _hashInput = crypto.sha256.startChunkedConversion(_digestSink);
   }
 
-  static Future<IncomingFile> create(String directory, String name, int expected) async {
+  static Future<IncomingFile> create(
+    String directory,
+    String name,
+    int expected,
+  ) async {
     if (!validName(name)) {
       throw const FormatException('Unsafe incoming filename');
     }
@@ -175,9 +187,15 @@ class IncomingFile {
     }
     final type = await FileSystemEntity.type(directory, followLinks: false);
     if (type != FileSystemEntityType.directory) {
-      throw FileSystemException('Receive location must be a real directory', directory);
+      throw FileSystemException(
+        'Receive location must be a real directory',
+        directory,
+      );
     }
-    final temporary = p.join(directory, '.clip-incoming-${hexLower(randomBytes(8))}');
+    final temporary = p.join(
+      directory,
+      '.clip-incoming-${hexLower(randomBytes(8))}',
+    );
     final tempFile = File(temporary);
     await tempFile.create(exclusive: true);
     if (!Platform.isWindows) {

@@ -7,8 +7,10 @@ import 'bytes.dart';
 
 final ECDomainParameters p256 = ECCurve_prime256v1();
 
-Uint8List sha256Bytes(List<int> data) => Uint8List.fromList(crypto.sha256.convert(data).bytes);
-Uint8List sha1Bytes(List<int> data) => Uint8List.fromList(crypto.sha1.convert(data).bytes);
+Uint8List sha256Bytes(List<int> data) =>
+    Uint8List.fromList(crypto.sha256.convert(data).bytes);
+Uint8List sha1Bytes(List<int> data) =>
+    Uint8List.fromList(crypto.sha1.convert(data).bytes);
 
 Uint8List hmacSha256(List<int> key, List<int> data) =>
     Uint8List.fromList(crypto.Hmac(crypto.sha256, key).convert(data).bytes);
@@ -52,7 +54,11 @@ Uint8List aesGcmEncrypt(List<int> key, List<int> iv, List<int> plaintext) {
   return cipher.process(Uint8List.fromList(plaintext));
 }
 
-Uint8List aesGcmDecrypt(List<int> key, List<int> iv, List<int> ciphertextWithTag) {
+Uint8List aesGcmDecrypt(
+  List<int> key,
+  List<int> iv,
+  List<int> ciphertextWithTag,
+) {
   final cipher = GCMBlockCipher(AESEngine())
     ..init(
       false,
@@ -97,11 +103,13 @@ ECPublicKey publicKeyFromBytes(List<int> encodedPoint) =>
 
 ECPublicKey publicKeyFromPoint(ECPoint point) => ECPublicKey(point, p256);
 
-Uint8List encodePublicPoint(ECPoint point) => Uint8List.fromList(point.getEncoded(false));
+Uint8List encodePublicPoint(ECPoint point) =>
+    Uint8List.fromList(point.getEncoded(false));
 
 /// ECDH raw shared secret = 32-byte big-endian x-coordinate.
 Uint8List ecdhSharedSecret(BigInt privateScalar, ECPoint peerPoint) {
-  final agreement = ECDHBasicAgreement()..init(ECPrivateKey(privateScalar, p256));
+  final agreement = ECDHBasicAgreement()
+    ..init(ECPrivateKey(privateScalar, p256));
   final shared = agreement.calculateAgreement(ECPublicKey(peerPoint, p256));
   return bigIntToBytes(shared, 32);
 }
@@ -119,10 +127,17 @@ ECSignature ecdsaSign(BigInt privateScalar, List<int> message) {
   return signer.generateSignature(Uint8List.fromList(message)) as ECSignature;
 }
 
-bool ecdsaVerify(ECPoint publicPoint, List<int> message, ECSignature signature) {
+bool ecdsaVerify(
+  ECPoint publicPoint,
+  List<int> message,
+  ECSignature signature,
+) {
   try {
     final signer = ECDSASigner(SHA256Digest())
-      ..init(false, PublicKeyParameter<ECPublicKey>(ECPublicKey(publicPoint, p256)));
+      ..init(
+        false,
+        PublicKeyParameter<ECPublicKey>(ECPublicKey(publicPoint, p256)),
+      );
     return signer.verifySignature(Uint8List.fromList(message), signature);
   } catch (_) {
     return false;

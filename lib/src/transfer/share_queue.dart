@@ -1,5 +1,6 @@
 import '../core/address.dart';
 import 'file_offer.dart';
+
 import 'package:path/path.dart' as p;
 
 class TransferUpdate {
@@ -30,18 +31,18 @@ class TransferUpdate {
   });
 
   Map<String, dynamic> toJson() => {
-        'operationId': operationId,
-        'deviceId': deviceId,
-        'direction': direction,
-        'status': status,
-        'progress': progress,
-        'currentSize': currentSize,
-        'totalSize': totalSize,
-        'fileCount': fileCount,
-        if (fileName != null) 'fileName': fileName,
-        if (savePath != null) 'savePath': savePath,
-        if (error != null) 'error': error,
-      };
+    'operationId': operationId,
+    'deviceId': deviceId,
+    'direction': direction,
+    'status': status,
+    'progress': progress,
+    'currentSize': currentSize,
+    'totalSize': totalSize,
+    'fileCount': fileCount,
+    if (fileName != null) 'fileName': fileName,
+    if (savePath != null) 'savePath': savePath,
+    if (error != null) 'error': error,
+  };
 }
 
 typedef ProgressSink = void Function(TransferUpdate update);
@@ -89,8 +90,8 @@ class ShareRequest {
     required this.cancelToken,
     required this.sink,
     required DateTime Function() now,
-  })  : _now = now,
-        lastProgress = now().subtract(const Duration(seconds: 1));
+  }) : _now = now,
+       lastProgress = now().subtract(const Duration(seconds: 1));
 
   bool get exists => !cancelToken.cancelled;
   bool get isCancelled => cancelToken.cancelled;
@@ -119,17 +120,19 @@ class ShareRequest {
       'cancelled' => 'cancelled',
       _ => 'failed',
     };
-    sink(TransferUpdate(
-      operationId: operationId,
-      deviceId: deviceId,
-      direction: 'send',
-      status: mapped,
-      progress: pct,
-      currentSize: sentBytes,
-      totalSize: totalSize,
-      fileName: firstName,
-      fileCount: offer.files.length,
-    ));
+    sink(
+      TransferUpdate(
+        operationId: operationId,
+        deviceId: deviceId,
+        direction: 'send',
+        status: mapped,
+        progress: pct,
+        currentSize: sentBytes,
+        totalSize: totalSize,
+        fileName: firstName,
+        fileCount: offer.files.length,
+      ),
+    );
   }
 
   void fail(String message) {
@@ -137,19 +140,23 @@ class ShareRequest {
     finished = true;
     final status = isCancelled
         ? 'cancelled'
-        : (message.contains('declined') || message.contains('拒绝') ? 'rejected' : 'failed');
-    sink(TransferUpdate(
-      operationId: operationId,
-      deviceId: deviceId,
-      direction: 'send',
-      status: status,
-      progress: 0,
-      currentSize: sent,
-      totalSize: total,
-      fileName: firstName,
-      fileCount: offer.files.length,
-      error: status == 'cancelled' ? null : message,
-    ));
+        : (message.contains('declined') || message.contains('拒绝')
+              ? 'rejected'
+              : 'failed');
+    sink(
+      TransferUpdate(
+        operationId: operationId,
+        deviceId: deviceId,
+        direction: 'send',
+        status: status,
+        progress: 0,
+        currentSize: sent,
+        totalSize: total,
+        fileName: firstName,
+        fileCount: offer.files.length,
+        error: status == 'cancelled' ? null : message,
+      ),
+    );
   }
 
   void complete() {
@@ -157,17 +164,19 @@ class ShareRequest {
     finished = true;
     final totalSize = total;
     sent = totalSize;
-    sink(TransferUpdate(
-      operationId: operationId,
-      deviceId: deviceId,
-      direction: 'send',
-      status: 'completed',
-      progress: 100,
-      currentSize: totalSize,
-      totalSize: totalSize,
-      fileName: firstName,
-      fileCount: offer.files.length,
-    ));
+    sink(
+      TransferUpdate(
+        operationId: operationId,
+        deviceId: deviceId,
+        direction: 'send',
+        status: 'completed',
+        progress: 100,
+        currentSize: totalSize,
+        totalSize: totalSize,
+        fileName: firstName,
+        fileCount: offer.files.length,
+      ),
+    );
   }
 }
 
@@ -194,14 +203,16 @@ class ShareQueue {
   }) {
     final token = CancelToken();
     _cancels[operationId] = token;
-    _jobs.add(_PendingJob(
-      operationId: operationId,
-      deviceId: deviceId,
-      target: target,
-      paths: paths,
-      cancelToken: token,
-      sink: sink,
-    ));
+    _jobs.add(
+      _PendingJob(
+        operationId: operationId,
+        deviceId: deviceId,
+        target: target,
+        paths: paths,
+        cancelToken: token,
+        sink: sink,
+      ),
+    );
     return token;
   }
 
@@ -218,18 +229,20 @@ class ShareQueue {
     for (final job in List<_PendingJob>.of(_jobs)) {
       if (job.target == target) {
         _cancels.remove(job.operationId);
-        job.sink(TransferUpdate(
-          operationId: job.operationId,
-          deviceId: job.deviceId,
-          direction: 'send',
-          status: 'failed',
-          progress: 0,
-          currentSize: 0,
-          totalSize: 0,
-          fileName: job.paths.isEmpty ? null : p.basename(job.paths.first),
-          fileCount: job.paths.length,
-          error: reason,
-        ));
+        job.sink(
+          TransferUpdate(
+            operationId: job.operationId,
+            deviceId: job.deviceId,
+            direction: 'send',
+            status: 'failed',
+            progress: 0,
+            currentSize: 0,
+            totalSize: 0,
+            fileName: job.paths.isEmpty ? null : p.basename(job.paths.first),
+            fileCount: job.paths.length,
+            error: reason,
+          ),
+        );
       } else {
         remaining.add(job);
       }
@@ -248,17 +261,19 @@ class ShareQueue {
     try {
       offer = await ShareOffer.openForShare(job.paths);
     } catch (e) {
-      job.sink(TransferUpdate(
-        operationId: job.operationId,
-        deviceId: job.deviceId,
-        direction: 'send',
-        status: 'failed',
-        progress: 0,
-        currentSize: 0,
-        totalSize: 0,
-        fileCount: 0,
-        error: e.toString(),
-      ));
+      job.sink(
+        TransferUpdate(
+          operationId: job.operationId,
+          deviceId: job.deviceId,
+          direction: 'send',
+          status: 'failed',
+          progress: 0,
+          currentSize: 0,
+          totalSize: 0,
+          fileCount: 0,
+          error: e.toString(),
+        ),
+      );
       return null;
     }
     final request = ShareRequest(

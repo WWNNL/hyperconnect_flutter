@@ -11,9 +11,11 @@ import 'package:hyperconnect_flutter/src/core/wire.dart';
 import 'package:hyperconnect_flutter/src/lyra/kcp.dart';
 import 'package:hyperconnect_flutter/src/lyra/udp.dart';
 import 'package:hyperconnect_flutter/src/transfer/file_channel.dart';
+import 'package:hyperconnect_flutter/src/transfer/file_offer.dart';
 import 'package:hyperconnect_flutter/src/transfer/file_protocol.dart';
 import 'package:hyperconnect_flutter/src/transfer/file_stream.dart';
 import 'package:hyperconnect_flutter/src/transfer/file_transport.dart';
+
 import 'test_support_shim.dart' show TestSupport;
 
 void main() {
@@ -39,7 +41,9 @@ void main() {
       ...wireMessage(4, transferKey),
       ...wireMessage(5, userKey),
     ]);
-    final req = portRequestFromControl(channelControl(controlPacket(2, 0, body))!);
+    final req = portRequestFromControl(
+      channelControl(controlPacket(2, 0, body))!,
+    );
     expect(req.channelType, 1);
     expect(req.clientId, 1);
     expect(req.token, 12345);
@@ -47,11 +51,14 @@ void main() {
 
     final user = Uint8List.fromList([
       ...wireInteger(1, 5),
-      ...wireMessage(10, Uint8List.fromList([
-        ...wireInteger(1, 1),
-        ...wireMessage(4, transferKey),
-        ...wireMessage(5, userKey),
-      ])),
+      ...wireMessage(
+        10,
+        Uint8List.fromList([
+          ...wireInteger(1, 1),
+          ...wireMessage(4, transferKey),
+          ...wireMessage(5, userKey),
+        ]),
+      ),
     ]);
     final binding = PortBinding.fromUserInfo(user);
     binding.verify(req);
@@ -81,7 +88,10 @@ void main() {
     final challenge = randomBytes(32);
     final proof = Uint8List.fromList([
       ...wireMessage(1, challenge),
-      ...wireMessage(2, derEcdsaSignature(ecdsaSign(phoneDevice.scalar, challenge))),
+      ...wireMessage(
+        2,
+        derEcdsaSignature(ecdsaSign(phoneDevice.scalar, challenge)),
+      ),
     ]);
     final credential = Uint8List.fromList([
       ...wireInteger(1, 2),
@@ -99,7 +109,10 @@ void main() {
     final salt = randomBytes(8);
     final feature = Uint8List.fromList([
       ...wireMessage(1, salt),
-      ...wireMessage(2, sha256Bytes([...salt, ...sha256Bytes(utf8.encode(uid))])),
+      ...wireMessage(
+        2,
+        sha256Bytes([...salt, ...sha256Bytes(utf8.encode(uid))]),
+      ),
     ]);
     final sync = Uint8List.fromList([
       ...wireInteger(1, 15000),
@@ -119,12 +132,19 @@ void main() {
       ...wireInteger(3, 777),
       ...wireMessage(5, inner),
     ]);
-    final incoming = incomingChannel(logical, sessionKey, phoneDevice.point, 0)!;
+    final incoming = incomingChannel(
+      logical,
+      sessionKey,
+      phoneDevice.point,
+      0,
+    )!;
     expect(incoming.peerId, 3);
     expect(incoming.nonce, 777);
     expect(incoming.service, 'com.milink.service:universalClipboard');
-    expect(() => incomingChannel(logical, sessionKey, TestSupport.newKey().point, 0),
-        throwsFormatException);
+    expect(
+      () => incomingChannel(logical, sessionKey, TestSupport.newKey().point, 0),
+      throwsFormatException,
+    );
 
     // Verify reply proof produced by our side.
     final reply = syncReplyForService(
@@ -136,7 +156,10 @@ void main() {
     final replyFields = wireFields(reply)!;
     expect((replyFields[0] as WireInteger).value, 5);
     final replySync = wireFields((replyFields[1] as WireBytes).value)!;
-    expect(String.fromCharCodes((replySync[3] as WireBytes).value), phoneShareService);
+    expect(
+      String.fromCharCodes((replySync[3] as WireBytes).value),
+      phoneShareService,
+    );
     final replyFeature = wireFields((replySync[4] as WireBytes).value)!;
     final replySalt = (replyFeature[0] as WireBytes).value;
     expect(
@@ -144,12 +167,18 @@ void main() {
       sha256Bytes([...replySalt, ...sha256Bytes(utf8.encode(uid))]),
     );
     final enc = (replySync[5] as WireBytes).value;
-    final clear = aesGcmDecrypt(sessionKey, enc.sublist(0, 12), enc.sublist(12));
+    final clear = aesGcmDecrypt(
+      sessionKey,
+      enc.sublist(0, 12),
+      enc.sublist(12),
+    );
     final clearFields = wireFields(clear)!;
     final cred = wireFields((clearFields[1] as WireBytes).value)!;
     final replyProof = wireFields((cred[1] as WireBytes).value)!;
     final replyChallenge = (replyProof[0] as WireBytes).value;
-    final replySig = derEcdsaSignatureDecode((replyProof[1] as WireBytes).value);
+    final replySig = derEcdsaSignatureDecode(
+      (replyProof[1] as WireBytes).value,
+    );
     expect(ecdsaVerify(phoneDevice.point, replyChallenge, replySig), isTrue);
   });
 
@@ -226,7 +255,9 @@ void main() {
       final manifest = buildShareRequest(
         deviceName: 'phone',
         task: 'synthetic-task',
-        files: [(name: 'hello.txt', size: 5, id: 'file_id_0', mime: 'text/plain')],
+        files: [
+          (name: 'demo.mp4', size: 5, id: 'file_id_0', mime: 'video/mp4'),
+        ],
       );
       phoneKcp.send(sealBulk(transferKey, byteMessage(0, manifest)));
       pumpPhone();
@@ -235,7 +266,7 @@ void main() {
         meta ??= receiver.takeManifest();
         return meta != null;
       });
-      expect(meta!.firstName, 'hello.txt');
+      expect(meta!.firstName, 'demo.mp4');
       expect(meta!.fileCount, 1);
       expect(meta!.totalSize, 5);
       // Stream offer.
@@ -243,24 +274,29 @@ void main() {
         ...tlv(3, 0, u32be(0)),
         ...tlv(3, 1, u32be(1)),
         ...tlv(4, 2, i64be(5)),
-        ...tlv(5, 3, utf8.encode('text/plain')),
-        ...tlv(5, 4, utf8.encode('hello.txt')),
+        ...tlv(5, 3, utf8.encode('video/mp4')),
+        ...tlv(5, 4, utf8.encode('demo.mp4')),
         ...tlv(5, 5, utf8.encode('file_id_0')),
       ]);
-      phoneKcp.send(sealBulk(transferKey, sdkBytes(tlvUnion(3, 0x100, streamFields))));
+      phoneKcp.send(
+        sealBulk(transferKey, sdkBytes(tlvUnion(3, 0x100, streamFields))),
+      );
       pumpPhone();
       await pumpUntil('progress', () => receiver.takeProgress() != null);
-      // Data + end record.
-      tcp.add(sealFileRecord(dataKey, 1, 0, utf8.encode('hello')));
+      // Data + end record, then close TCP immediately to verify buffered
+      // records are drained before EOF is treated as a completed transfer.
+      tcp.add(sealFileRecord(dataKey, 1, 0, utf8.encode('video')));
       tcp.add(sealFileRecord(dataKey, 1, 5, const []));
       await tcp.flush();
+      tcp.destroy();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
       int? saved;
       await pumpUntil('saved', () {
         saved ??= receiver.takeSaved();
         return saved != null;
       });
       expect(saved, 1);
-      expect(await File('${dir.path}/hello.txt').readAsString(), 'hello');
+      expect(await File('${dir.path}/demo.mp4').readAsString(), 'video');
       // Completion message delivered to phone (kind 8).
       pumpPhone();
       var sawCompletion = false;
@@ -271,7 +307,9 @@ void main() {
           if (frame.kind == 0x100 && frame.tag == 1) {
             final inner = tlvFrame(tlvNodes(frame.value)!.first.value);
             if (inner.kind == 0x100 && inner.tag == 2) {
-              final assembled = BytesAssembler().push(tlvNodes(frame.value)!.first.value);
+              final assembled = BytesAssembler().push(
+                tlvNodes(frame.value)!.first.value,
+              );
               if (assembled != null && wireIntegerField(assembled, 1) == 8) {
                 sawCompletion = true;
               }
@@ -280,12 +318,19 @@ void main() {
         } catch (_) {}
       }
       expect(sawCompletion, isTrue);
-      tcp.destroy();
     } finally {
       await sub.cancel();
       await phoneUdp.close();
       await receiver.dispose();
       await dir.delete(recursive: true);
     }
+  });
+
+  test('video file MIME types are recognized', () {
+    expect(shareMimeForName('clip.mp4'), 'video/mp4');
+    expect(shareMimeForName('clip.mov'), 'video/quicktime');
+    expect(shareMimeForName('clip.mkv'), 'video/x-matroska');
+    expect(shareMimeForName('clip.webm'), 'video/webm');
+    expect(shareMimeForName('clip.avi'), 'video/x-msvideo');
   });
 }

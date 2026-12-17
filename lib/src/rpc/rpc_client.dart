@@ -84,10 +84,12 @@ class RpcClient {
         final completer = _pending.remove(id)!;
         if (decoded.containsKey('error') && decoded['error'] is Map) {
           final err = decoded['error'] as Map;
-          completer.completeError(RpcRemoteError(
-            (err['code'] as num?)?.toInt() ?? -32000,
-            err['message']?.toString() ?? 'error',
-          ));
+          completer.completeError(
+            RpcRemoteError(
+              (err['code'] as num?)?.toInt() ?? -32000,
+              err['message']?.toString() ?? 'error',
+            ),
+          );
         } else {
           completer.complete(decoded['result']);
         }
@@ -102,19 +104,24 @@ class RpcClient {
     }
   }
 
-  Future<dynamic> call(String method, [Map<String, dynamic> params = const {}]) {
+  Future<dynamic> call(
+    String method, [
+    Map<String, dynamic> params = const {},
+  ]) {
     if (_closed) {
       return Future.error(const RpcRemoteError(-32000, 'connection closed'));
     }
     final id = _nextId++;
     final completer = Completer<dynamic>();
     _pending[id] = completer;
-    final payload = utf8.encode(jsonEncode({
-      'jsonrpc': '2.0',
-      'id': id,
-      'method': method,
-      'params': params,
-    }));
+    final payload = utf8.encode(
+      jsonEncode({
+        'jsonrpc': '2.0',
+        'id': id,
+        'method': method,
+        'params': params,
+      }),
+    );
     final frame = Uint8List(4 + payload.length);
     frame.setAll(0, u32be(payload.length));
     frame.setAll(4, payload);

@@ -19,7 +19,10 @@ void main() {
         expect((ev as ClipboardTextEvent).text, text);
       }
       expect(clipboardTextPayload('', 1), isNull);
-      expect(clipboardTextPayload('a' * (maxInlineClipboardText + 1), 1), isNull);
+      expect(
+        clipboardTextPayload('a' * (maxInlineClipboardText + 1), 1),
+        isNull,
+      );
     });
 
     test('file announcement never becomes text', () {
@@ -62,7 +65,10 @@ void main() {
 
     test('metadata and file request replies match protocol shape', () async {
       final bytes = Uint8List.fromList(List.generate(100, (i) => i));
-      final offer = await ClipboardOffer.fromContent(ClipboardImage('Clipboard.png', bytes), 5);
+      final offer = await ClipboardOffer.fromContent(
+        ClipboardImage('Clipboard.png', bytes),
+        5,
+      );
       // Metadata request: kind 1, body field 3 {1: seq}
       final metaReq = Uint8List.fromList([
         ...wireInteger(1, 1),
@@ -76,13 +82,19 @@ void main() {
       expect((inner[0] as WireInteger).value, 5);
       final entry = wireFields((inner[1] as WireBytes).value)!;
       final info = wireFields((entry[1] as WireBytes).value)!;
-      expect(String.fromCharCodes((info[0] as WireBytes).value), offer.files[0].name);
+      expect(
+        String.fromCharCodes((info[0] as WireBytes).value),
+        offer.files[0].name,
+      );
       expect((info[1] as WireInteger).value, 100);
 
       // File request: kind 4, body field 6 {1: seq, 2: index}
       final fileReq = Uint8List.fromList([
         ...wireInteger(1, 4),
-        ...wireMessage(6, Uint8List.fromList([...wireInteger(1, 5), ...wireInteger(2, 0)])),
+        ...wireMessage(
+          6,
+          Uint8List.fromList([...wireInteger(1, 5), ...wireInteger(2, 0)]),
+        ),
       ]);
       final fileReply = await offer.reply(fileReq);
       expect(fileReply.fileIndex, 0);
@@ -103,37 +115,59 @@ void main() {
   });
 
   group('clipboard_manager', () {
-    test('dedup, initial suppression, echo suppression and image encode', () async {
-      final backend = MemoryClipboardBackend(text: 'initial');
-      final manager = ClipboardManager(backend: backend);
-      expect(await manager.readUpdate(lastCount: 0, initial: true), isNull);
-      backend.setText('hello');
-      final upd = await manager.readUpdate(lastCount: 0, initial: false);
-      expect(upd!.content, isA<ClipboardText>());
-      expect((upd.content as ClipboardText).text, 'hello');
-      expect(await manager.readUpdate(lastCount: upd.seq, initial: false), isNull);
-      // Write from phone suppresses echo.
-      await manager.writeText('from phone');
-      expect(backend.writtenTexts, ['from phone']);
-      expect(await manager.readUpdate(lastCount: manager.changeSeq, initial: false), isNull);
-      // 2x1 image RGBA -> PNG.
-      backend.setImageRgba(2, 1, Uint8List.fromList([255, 0, 0, 255, 0, 255, 0, 255]));
-      final img = await manager.readUpdate(lastCount: manager.changeSeq, initial: false);
-      expect(img!.content, isA<ClipboardImage>());
-      final bytes = (img.content as ClipboardImage).bytes;
-      expect(bytes.sublist(0, 8), [137, 80, 78, 71, 13, 10, 26, 10]);
-      // Files take priority.
-      final dir = await Directory.systemTemp.createTemp('hc-clip-');
-      try {
-        final f = File('${dir.path}/a.txt')..writeAsStringSync('x');
-        backend.setFiles([f.path]);
-        final files = await manager.readUpdate(lastCount: manager.changeSeq, initial: false);
-        expect(files!.content, isA<ClipboardFiles>());
-        expect((files.content as ClipboardFiles).paths, [f.path]);
-      } finally {
-        await dir.delete(recursive: true);
-      }
-    });
+    test(
+      'dedup, initial suppression, echo suppression and image encode',
+      () async {
+        final backend = MemoryClipboardBackend(text: 'initial');
+        final manager = ClipboardManager(backend: backend);
+        expect(await manager.readUpdate(lastCount: 0, initial: true), isNull);
+        backend.setText('hello');
+        final upd = await manager.readUpdate(lastCount: 0, initial: false);
+        expect(upd!.content, isA<ClipboardText>());
+        expect((upd.content as ClipboardText).text, 'hello');
+        expect(
+          await manager.readUpdate(lastCount: upd.seq, initial: false),
+          isNull,
+        );
+        // Write from phone suppresses echo.
+        await manager.writeText('from phone');
+        expect(backend.writtenTexts, ['from phone']);
+        expect(
+          await manager.readUpdate(
+            lastCount: manager.changeSeq,
+            initial: false,
+          ),
+          isNull,
+        );
+        // 2x1 image RGBA -> PNG.
+        backend.setImageRgba(
+          2,
+          1,
+          Uint8List.fromList([255, 0, 0, 255, 0, 255, 0, 255]),
+        );
+        final img = await manager.readUpdate(
+          lastCount: manager.changeSeq,
+          initial: false,
+        );
+        expect(img!.content, isA<ClipboardImage>());
+        final bytes = (img.content as ClipboardImage).bytes;
+        expect(bytes.sublist(0, 8), [137, 80, 78, 71, 13, 10, 26, 10]);
+        // Files take priority.
+        final dir = await Directory.systemTemp.createTemp('hc-clip-');
+        try {
+          final f = File('${dir.path}/a.txt')..writeAsStringSync('x');
+          backend.setFiles([f.path]);
+          final files = await manager.readUpdate(
+            lastCount: manager.changeSeq,
+            initial: false,
+          );
+          expect(files!.content, isA<ClipboardFiles>());
+          expect((files.content as ClipboardFiles).paths, [f.path]);
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      },
+    );
 
     test('parse file uri list skips junk and percent-decodes', () async {
       final dir = await Directory.systemTemp.createTemp('hc-uri-');
@@ -141,7 +175,10 @@ void main() {
         final tmp = File('${dir.path}/hello 中文.txt')..writeAsStringSync('ok');
         final uri = 'copy\nfile://${tmp.path}\n# comment\nhttp://ignore.me/a\n';
         expect(parseFileUriList(uri), [tmp.path]);
-        expect(percentDecodeStrict('/tmp/hello%20%E4%B8%AD%E6%96%87'), '/tmp/hello 中文');
+        expect(
+          percentDecodeStrict('/tmp/hello%20%E4%B8%AD%E6%96%87'),
+          '/tmp/hello 中文',
+        );
         expect(percentDecodeStrict('/tmp/%zz'), isNull);
       } finally {
         await dir.delete(recursive: true);

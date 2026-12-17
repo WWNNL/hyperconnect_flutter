@@ -20,12 +20,10 @@ class ClipboardManager {
   List<int>? _lastDigest;
   int? lastAppliedRemoteSeq;
 
-  ClipboardManager({
-    required this.backend,
-    this.enabled = true,
-  });
+  ClipboardManager({required this.backend, this.enabled = true});
 
-  static List<int> _hash(int kind, List<int> bytes) => sha256Bytes([kind, ...bytes]);
+  static List<int> _hash(int kind, List<int> bytes) =>
+      sha256Bytes([kind, ...bytes]);
 
   Future<ClipboardUpdate?> readUpdate({
     required int lastCount,
@@ -36,7 +34,8 @@ class ClipboardManager {
     final files = result.files;
     if (files != null && files.isNotEmpty) {
       final digest = _hash(3, utf8.encode(files.join('\n')));
-      if (_lastDigest != null && constantTimeEquals(_lastDigest!, digest)) return null;
+      if (_lastDigest != null && constantTimeEquals(_lastDigest!, digest))
+        return null;
       _lastDigest = digest;
       if (initial) return null;
       changeSeq++;
@@ -65,11 +64,15 @@ class ClipboardManager {
         final width = result.imageWidth ?? 0;
         final height = result.imageHeight ?? 0;
         final key = BytesBuilder(copy: false);
-        final wd = Uint8List(8)..buffer.asByteData().setUint64(0, width, Endian.little);
-        final hd = Uint8List(8)..buffer.asByteData().setUint64(0, height, Endian.little);
+        final wd = Uint8List(8)
+          ..buffer.asByteData().setUint64(0, width, Endian.little);
+        final hd = Uint8List(8)
+          ..buffer.asByteData().setUint64(0, height, Endian.little);
         key.add(wd);
         key.add(hd);
-        key.add(imageRgba.length > 65536 ? imageRgba.sublist(0, 65536) : imageRgba);
+        key.add(
+          imageRgba.length > 65536 ? imageRgba.sublist(0, 65536) : imageRgba,
+        );
         digest = _hash(2, key.toBytes());
         try {
           pngBytes = pngEncodeRgba(width, height, imageRgba);
@@ -87,7 +90,10 @@ class ClipboardManager {
       if (initial) return null;
       if (pngBytes.isNotEmpty && pngBytes.length <= maxClipboardImageBytes) {
         changeSeq++;
-        return ClipboardUpdate(changeSeq, ClipboardImage('Clipboard.png', pngBytes));
+        return ClipboardUpdate(
+          changeSeq,
+          ClipboardImage('Clipboard.png', pngBytes),
+        );
       }
       return ClipboardUpdate(changeSeq, const ClipboardUnsupported());
     }
@@ -101,7 +107,11 @@ class ClipboardManager {
     return changeSeq;
   }
 
-  Future<int> writeRemoteImage(String fileName, String mime, Uint8List bytes) async {
+  Future<int> writeRemoteImage(
+    String fileName,
+    String mime,
+    Uint8List bytes,
+  ) async {
     await backend.writeImage(fileName, mime, bytes);
     final result = await backend.read();
     final imageRgba = result.imageRgba;
@@ -110,11 +120,15 @@ class ClipboardManager {
       final width = result.imageWidth ?? 0;
       final height = result.imageHeight ?? 0;
       final key = BytesBuilder(copy: false);
-      final wd = Uint8List(8)..buffer.asByteData().setUint64(0, width, Endian.little);
-      final hd = Uint8List(8)..buffer.asByteData().setUint64(0, height, Endian.little);
+      final wd = Uint8List(8)
+        ..buffer.asByteData().setUint64(0, width, Endian.little);
+      final hd = Uint8List(8)
+        ..buffer.asByteData().setUint64(0, height, Endian.little);
       key.add(wd);
       key.add(hd);
-      key.add(imageRgba.length > 65536 ? imageRgba.sublist(0, 65536) : imageRgba);
+      key.add(
+        imageRgba.length > 65536 ? imageRgba.sublist(0, 65536) : imageRgba,
+      );
       _lastDigest = _hash(2, key.toBytes());
     } else if (imagePng != null) {
       _lastDigest = _hash(2, imagePng);

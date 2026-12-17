@@ -12,7 +12,11 @@ class ShareManifest {
   final Uint8List task;
   final List<ShareFileInfo> files;
 
-  const ShareManifest({required this.kind, required this.task, required this.files});
+  const ShareManifest({
+    required this.kind,
+    required this.task,
+    required this.files,
+  });
 }
 
 class ShareFileInfo {
@@ -20,7 +24,11 @@ class ShareFileInfo {
   final Uint8List id;
   final int size;
 
-  const ShareFileInfo({required this.name, required this.id, required this.size});
+  const ShareFileInfo({
+    required this.name,
+    required this.id,
+    required this.size,
+  });
 }
 
 Uint8List _bytesFieldExact(List<WireField> fields, int id, String label) {
@@ -44,7 +52,8 @@ void _validateIdentifier(List<int> value) {
     throw const FormatException('Invalid file-share identifier');
   }
   for (final c in value) {
-    final ok = (c >= 48 && c <= 57) ||
+    final ok =
+        (c >= 48 && c <= 57) ||
         (c >= 65 && c <= 90) ||
         (c >= 97 && c <= 122) ||
         c == 0x2d || // -
@@ -58,13 +67,15 @@ ShareManifest parseShareRequest(
   int maxTotalSize = maxFileSize,
 }) {
   final root = wireFieldsWithLimit(input, 4 * 1024 * 1024);
-  if (root == null) throw const FormatException('Malformed file-share metadata');
+  if (root == null)
+    throw const FormatException('Malformed file-share metadata');
   if (_integerFieldExact(root, 1, 'request kind') != 1) {
     throw const FormatException('Not a file-send request');
   }
   final requestBytes = _bytesFieldExact(root, 2, 'request body');
   final request = wireFieldsWithLimit(requestBytes, 4 * 1024 * 1024);
-  if (request == null) throw const FormatException('Malformed file-share metadata');
+  if (request == null)
+    throw const FormatException('Malformed file-share metadata');
   final kind = _integerFieldExact(request, 1, 'request kind');
   if (kind < 0 || kind > 0xffffffff) {
     throw const FormatException('Invalid share kind');
@@ -79,7 +90,8 @@ ShareManifest parseShareRequest(
         throw const FormatException('Too many shared files');
       }
       final fileFields = wireFieldsWithLimit(field.value, 4 * 1024 * 1024);
-      if (fileFields == null) throw const FormatException('Malformed file-share metadata');
+      if (fileFields == null)
+        throw const FormatException('Malformed file-share metadata');
       final nameBytes = _bytesFieldExact(fileFields, 1, 'filename');
       final String name;
       try {
@@ -87,7 +99,8 @@ ShareManifest parseShareRequest(
       } catch (_) {
         throw const FormatException('Invalid filename');
       }
-      if (!validName(name)) throw const FormatException('Unsafe shared filename');
+      if (!validName(name))
+        throw const FormatException('Unsafe shared filename');
       final id = _bytesFieldExact(fileFields, 3, 'file id');
       _validateIdentifier(id);
       if (files.any((f) => constantTimeEquals(f.id, id))) {
@@ -147,8 +160,5 @@ Uint8List buildShareRequest({
     ];
     body.addAll(wireMessage(5, file));
   }
-  return Uint8List.fromList([
-    ...wireInteger(1, 1),
-    ...wireMessage(2, body),
-  ]);
+  return Uint8List.fromList([...wireInteger(1, 1), ...wireMessage(2, body)]);
 }

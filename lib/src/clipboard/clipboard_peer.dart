@@ -23,7 +23,7 @@ class _PeerImageOffer {
 
 class ClipboardPeerService {
   final List<int> _key;
-  final String deviceName;
+  String deviceName;
   final void Function(String text) onRemoteText;
   final void Function(String fileName, String mime, Uint8List bytes)?
   onRemoteImage;
@@ -52,6 +52,12 @@ class ClipboardPeerService {
   }) : _key = Uint8List.fromList(key);
 
   String get id => peerId;
+
+  void updateDeviceName(String name) {
+    if (name.isEmpty || name == deviceName) return;
+    deviceName = name;
+    _sendHello();
+  }
 
   Future<void> start() async {
     if (_started || _disposed) return;

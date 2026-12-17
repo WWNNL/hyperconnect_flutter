@@ -48,14 +48,14 @@ class IoHttpTransport implements HttpTransport {
     if (url.scheme != 'https' || url.userInfo.isNotEmpty) {
       throw const FormatException('HTTPS required');
     }
-    final effectiveTimeout = Duration(
-      seconds: timeout.inSeconds.clamp(1, 60),
-    );
+    final effectiveTimeout = Duration(seconds: timeout.inSeconds.clamp(1, 60));
     final client = HttpClient()
       ..connectionTimeout = effectiveTimeout
       ..findProxy = ((_) => 'DIRECT');
     try {
-      final request = (await client.openUrl(method, url).timeout(effectiveTimeout));
+      final request = (await client
+          .openUrl(method, url)
+          .timeout(effectiveTimeout));
       request.followRedirects = false;
       headers.forEach((k, v) => request.headers.set(k, v));
       if (body != null) request.add(body);
@@ -120,7 +120,9 @@ class MockHttpTransport implements HttpTransport {
     if (handlers.isEmpty) {
       throw StateError('no mock handler for ${req.url}');
     }
-    final handler = handlers.length == 1 ? handlers.first : handlers.removeAt(0);
+    final handler = handlers.length == 1
+        ? handlers.first
+        : handlers.removeAt(0);
     return handler(req);
   }
 }

@@ -18,7 +18,6 @@ import '../devices/device_registry.dart';
 import '../discovery/endpoint_cache.dart';
 import '../discovery/interfaces.dart' show listUsableIpv4Interfaces;
 import '../discovery/mdns_browser.dart';
-import '../pairing/adb.dart';
 import '../transfer/share_queue.dart';
 import 'networking.dart';
 import 'session.dart';
@@ -37,7 +36,6 @@ class SessionManager {
   final ShareQueue shareQueue;
   final ClipboardManager clipboard;
   final DeviceRegistry registry;
-  final AdbService adb;
   final SessionTimings timings;
   final void Function(String event, Map<String, dynamic> params) emit;
   final void Function(String text)? onPhoneClipboardText;
@@ -48,17 +46,14 @@ class SessionManager {
   final Map<HostPort, String?> _discoveredModels = {};
   final List<String> _manualProbeIps = [];
   List<CachedEndpoint> _cachedEndpoints = [];
-  List<String> _adbPeerIps = [];
-  AdbServiceEndpoints _adbEndpoints = const AdbServiceEndpoints();
-  bool _adbAnyReady = false;
-  List<String> _adbReadyIps = [];
   bool _stopped = false;
   bool _ticking = false;
   bool _forceMdnsRefresh = false;
   Timer? _timer;
-  DateTime _lastAdbScan = DateTime.fromMillisecondsSinceEpoch(0);
   String? _mitalkId;
-  final Map<String, ({String fileName, int fileCount, int totalSize})> _incomingMeta = {};
+  String deviceName;
+  final Map<String, ({String fileName, int fileCount, int totalSize})>
+  _incomingMeta = {};
 
   SessionManager({
     required this.dataDir,
@@ -68,25 +63,28 @@ class SessionManager {
     required this.shareQueue,
     required this.clipboard,
     required this.registry,
-    required this.adb,
     required this.emit,
     this.onPhoneClipboardText,
     this.timings = const SessionTimings(),
     this.supervisorInterval = const Duration(milliseconds: 250),
     String? initialMitalkId,
-  }) : _mitalkId = initialMitalkId;
+  }) : _mitalkId = initialMitalkId,
+       deviceName = localDeviceName();
 
   String? get mitalkId => _mitalkId;
 
   Future<void> start() async {
     _stopped = false;
-    _cachedEndpoints = await loadCachedEndpoints(p.join(dataDir, 'last-endpoints.json'));
-    _mitalkId ??= await readFileStringIfExists(p.join(dataDir, 'mitalk-id.txt'));
+    _cachedEndpoints = await loadCachedEndpoints(
+      p.join(dataDir, 'last-endpoints.json'),
+    );
+    _mitalkId ??= await readFileStringIfExists(
+      p.join(dataDir, 'mitalk-id.txt'),
+    );
     try {
       await refreshNetworkInterfaces();
     } catch (_) {}
     await browser.start();
-    await adb.warmServer();
     await tick();
     _timer ??= Timer.periodic(supervisorInterval, (_) {
       tick().catchError((_) {});
@@ -101,7 +99,10 @@ class SessionManager {
       slot.stop = true;
       slot.current?.stop();
     }
-    final tasks = _slots.values.map((s) => s.task).whereType<Future<void>>().toList();
+    final tasks = _slots.values
+        .map((s) => s.task)
+        .whereType<Future<void>>()
+        .toList();
     for (final task in tasks) {
       try {
         await task.timeout(const Duration(seconds: 2));
@@ -134,11 +135,18 @@ class SessionManager {
     registry.removeByAddress(entry.addr);
     _discovered.remove(entry.addr);
     _discoveredModels.remove(entry.addr);
-    final idPrefix = deviceId.length >= 8 ? deviceId.substring(0, 8).toLowerCase() : deviceId.toLowerCase();
+    final idPrefix = deviceId.length >= 8
+        ? deviceId.substring(0, 8).toLowerCase()
+        : deviceId.toLowerCase();
     final before = _cachedEndpoints.length;
-    _cachedEndpoints.removeWhere((c) => c.deviceIdHex.toLowerCase() == idPrefix);
+    _cachedEndpoints.removeWhere(
+      (c) => c.deviceIdHex.toLowerCase() == idPrefix,
+    );
     if (_cachedEndpoints.length != before) {
-      await saveCachedEndpoints(p.join(dataDir, 'last-endpoints.json'), _cachedEndpoints);
+      await saveCachedEndpoints(
+        p.join(dataDir, 'last-endpoints.json'),
+        _cachedEndpoints,
+      );
     }
     shareQueue.setConnected(entry.addr, false);
     final slot = _slots[entry.addr];
@@ -152,7 +160,9 @@ class SessionManager {
   Future<void> setMitalkId(String id) async {
     final trimmed = id.trim();
     if (trimmed.isEmpty || utf8.encode(trimmed).length > 128) {
-      throw const FormatException("continuity.setMitalkId requires string field 'mitalkId'");
+      throw const FormatException(
+        "continuity.setMitalkId requires string field 'mitalkId'",
+      );
     }
     _mitalkId = trimmed;
     await privateSaveString(p.join(dataDir, 'mitalk-id.txt'), trimmed);
@@ -165,17 +175,38 @@ class SessionManager {
     _forceMdnsRefresh = true;
   }
 
+  Future<void> applyDeviceName(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || trimmed == deviceName) return;
+    deviceName = trimmed;
+    // Reconnect existing sessions so peers pick up the new handshake name.
+    for (final slot in _slots.values) {
+      slot.stop = true;
+      slot.current?.stop();
+    }
+    emit('transport.restored', {});
+    _forceMdnsRefresh = true;
+  }
+
   Future<SessionConfig?> _buildConfig() async {
     if (!account.isReady) return null;
     final session = account.session;
     if (session == null) return null;
-    final identityRaw = await readFileStringIfExists(p.join(dataDir, 'device.json'));
-    final lv2Pem = await readFileStringIfExists(p.join(dataDir, 'lv2-cert.pem'));
-    final certPem = await readFileStringIfExists(p.join(dataDir, 'device-cert.pem'));
+    final identityRaw = await readFileStringIfExists(
+      p.join(dataDir, 'device.json'),
+    );
+    final lv2Pem = await readFileStringIfExists(
+      p.join(dataDir, 'lv2-cert.pem'),
+    );
+    final certPem = await readFileStringIfExists(
+      p.join(dataDir, 'device-cert.pem'),
+    );
     if (identityRaw == null || lv2Pem == null || certPem == null) return null;
     final DeviceIdentity identity;
     try {
-      identity = DeviceIdentity.fromJson(jsonDecode(identityRaw) as Map<String, dynamic>);
+      identity = DeviceIdentity.fromJson(
+        jsonDecode(identityRaw) as Map<String, dynamic>,
+      );
     } catch (_) {
       return null;
     }
@@ -197,7 +228,7 @@ class SessionManager {
       receiveDir: receiveDir,
       session: session,
       mitalkId: _mitalkId,
-      deviceName: localDeviceName(),
+      deviceName: deviceName,
       devicePrivateScalar: scalar,
       deviceCertDer: certDer,
       lv2CertPemBytes: Uint8List.fromList(utf8.encode(lv2Pem)),
@@ -221,28 +252,6 @@ class SessionManager {
     if (_ticking || _stopped) return;
     _ticking = true;
     try {
-      final now = DateTime.now();
-      // ADB snapshot every 4 seconds or on forced refresh.
-      AdbSnapshot? adbSnapshot;
-      if (_forceMdnsRefresh || now.difference(_lastAdbScan).inSeconds >= 4) {
-        adbSnapshot = await adb.snapshot();
-        _lastAdbScan = DateTime.now();
-        _adbPeerIps = adbSnapshot.peerIps;
-        final anyReady = adbSnapshot.readyInfo.anyReady;
-        final readyIps = adbSnapshot.readyInfo.readyIps;
-        final changed = registry.adbAnyReady != anyReady ||
-            registry.adbReadyIps.join(',') != readyIps.join(',');
-        registry.updateAdb(anyReady: anyReady, readyIps: readyIps);
-        _adbAnyReady = anyReady;
-        _adbReadyIps = readyIps;
-        _adbEndpoints = AdbServiceEndpoints(
-          connect: adbSnapshot.mdnsConnect,
-          pairing: adbSnapshot.mdnsPairing,
-        );
-        if (changed && !registry.isEmpty) {
-          _emitDevices();
-        }
-      }
       final unicastPeers = <String>[];
       void addPeerIp(String ip) {
         if (ip.isNotEmpty && !unicastPeers.contains(ip)) unicastPeers.add(ip);
@@ -251,14 +260,8 @@ class SessionManager {
       for (final ip in _manualProbeIps) {
         addPeerIp(ip);
       }
-      for (final ip in _adbPeerIps) {
-        addPeerIp(ip);
-      }
       for (final ep in _cachedEndpoints) {
         addPeerIp(ep.addr.ip);
-      }
-      for (final ep in [..._adbEndpoints.connect, ..._adbEndpoints.pairing]) {
-        addPeerIp(ep.ip);
       }
       browser.setUnicastPeers(unicastPeers);
       final refresh = _forceMdnsRefresh;
@@ -269,8 +272,6 @@ class SessionManager {
         } catch (_) {}
       }
       final live = browser.endpoints();
-      final adbActive = browser.adbEndpoints();
-      _adbEndpoints = adbActive;
 
       List<DiscoveredEndpoint> effective;
       if (live.isNotEmpty) {
@@ -286,7 +287,10 @@ class SessionManager {
         if (!_cacheEquals(newCache, _cachedEndpoints)) {
           _cachedEndpoints = newCache;
           try {
-            await saveCachedEndpoints(p.join(dataDir, 'last-endpoints.json'), newCache);
+            await saveCachedEndpoints(
+              p.join(dataDir, 'last-endpoints.json'),
+              newCache,
+            );
           } catch (_) {}
         }
         effective = live;
@@ -390,7 +394,10 @@ class SessionManager {
       case SessionConnected():
         shareQueue.setConnected(addr, true);
       case SessionPeerCapabilities(:final peer):
-        final model = _discoveredModels[addr] ?? _discovered[addr]?.model ?? 'Xiaomi Device';
+        final model =
+            _discoveredModels[addr] ??
+            _discovered[addr]?.model ??
+            'Xiaomi Device';
         registry.upsertPeer(addr: addr, peer: peer, modelName: model);
         final entry = registry.entryAt(addr);
         _emitDevices();
@@ -413,72 +420,95 @@ class SessionManager {
             }
           }
         }
-      case SessionIncomingStarted(:final operationId, :final fileName, :final fileCount, :final totalSize):
+      case SessionIncomingStarted(
+        :final operationId,
+        :final fileName,
+        :final fileCount,
+        :final totalSize,
+      ):
         _incomingMeta[operationId] = (
           fileName: fileName,
           fileCount: fileCount,
           totalSize: totalSize,
         );
         final deviceId = registry.entryAt(addr)?.id ?? addr.toString();
-        _emitTransfer(TransferUpdate(
-          operationId: operationId,
-          deviceId: deviceId,
-          direction: 'receive',
-          status: 'running',
-          progress: 0,
-          currentSize: 0,
-          totalSize: totalSize,
-          fileName: fileName,
-          fileCount: fileCount,
-          savePath: receiveDir,
-        ));
-      case SessionIncomingProgress(:final operationId, :final received, :final total):
+        _emitTransfer(
+          TransferUpdate(
+            operationId: operationId,
+            deviceId: deviceId,
+            direction: 'receive',
+            status: 'running',
+            progress: 0,
+            currentSize: 0,
+            totalSize: totalSize,
+            fileName: fileName,
+            fileCount: fileCount,
+            savePath: receiveDir,
+          ),
+        );
+      case SessionIncomingProgress(
+        :final operationId,
+        :final received,
+        :final total,
+      ):
         final meta = _incomingMeta[operationId];
         final deviceId = registry.entryAt(addr)?.id ?? addr.toString();
-        final pct = total == 0 ? 100 : ((received * 100) ~/ total).clamp(0, 100);
-        _emitTransfer(TransferUpdate(
-          operationId: operationId,
-          deviceId: deviceId,
-          direction: 'receive',
-          status: 'running',
-          progress: pct,
-          currentSize: received,
-          totalSize: total,
-          fileName: meta?.fileName,
-          fileCount: meta?.fileCount ?? 1,
-          savePath: receiveDir,
-        ));
+        final pct = total == 0
+            ? 100
+            : ((received * 100) ~/ total).clamp(0, 100);
+        _emitTransfer(
+          TransferUpdate(
+            operationId: operationId,
+            deviceId: deviceId,
+            direction: 'receive',
+            status: 'running',
+            progress: pct,
+            currentSize: received,
+            totalSize: total,
+            fileName: meta?.fileName,
+            fileCount: meta?.fileCount ?? 1,
+            savePath: receiveDir,
+          ),
+        );
       case SessionIncomingCompleted(:final operationId, :final files):
         final meta = _incomingMeta.remove(operationId);
         final deviceId = registry.entryAt(addr)?.id ?? addr.toString();
-        final totalSize = (meta?.totalSize ?? 1) < 1 ? 1 : (meta?.totalSize ?? 1);
-        _emitTransfer(TransferUpdate(
-          operationId: operationId,
-          deviceId: deviceId,
-          direction: 'receive',
-          status: 'completed',
-          progress: 100,
-          currentSize: totalSize,
-          totalSize: totalSize,
-          fileName: meta?.fileName,
-          fileCount: files > (meta?.fileCount ?? 0) ? files : (meta?.fileCount ?? files),
-          savePath: receiveDir,
-        ));
+        final totalSize = (meta?.totalSize ?? 1) < 1
+            ? 1
+            : (meta?.totalSize ?? 1);
+        _emitTransfer(
+          TransferUpdate(
+            operationId: operationId,
+            deviceId: deviceId,
+            direction: 'receive',
+            status: 'completed',
+            progress: 100,
+            currentSize: totalSize,
+            totalSize: totalSize,
+            fileName: meta?.fileName,
+            fileCount: files > (meta?.fileCount ?? 0)
+                ? files
+                : (meta?.fileCount ?? files),
+            savePath: receiveDir,
+          ),
+        );
       case SessionIncomingFailed(:final operationId, :final error):
         final meta = _incomingMeta.remove(operationId);
         final deviceId = registry.entryAt(addr)?.id ?? addr.toString();
-        _emitTransfer(TransferUpdate(
-          operationId: operationId,
-          deviceId: deviceId,
-          direction: 'receive',
-          status: 'failed',
-          progress: 0,
-          currentSize: 0,
-          totalSize: meta?.totalSize ?? 0,
-          fileName: meta?.fileName,
-          fileCount: meta?.fileCount ?? 1,
-          error: error,
-        ));
+        _emitTransfer(
+          TransferUpdate(
+            operationId: operationId,
+            deviceId: deviceId,
+            direction: 'receive',
+            status: 'failed',
+            progress: 0,
+            currentSize: 0,
+            totalSize: meta?.totalSize ?? 0,
+            fileName: meta?.fileName,
+            fileCount: meta?.fileCount ?? 1,
+            error: error,
+          ),
+        );
       case SessionClipboardSent(:final bytes):
         emit('clipboard.stateChanged', {'event': 'sent', 'bytes': bytes});
       case SessionClipboardText(:final text):
@@ -512,7 +542,8 @@ class SessionManager {
     required DeviceEntry device,
     required List<String> filePaths,
   }) {
-    final opId = 'ft-linux-${DateTime.now().millisecondsSinceEpoch}-${_nextSeq++}';
+    final opId =
+        'ft-linux-${DateTime.now().millisecondsSinceEpoch}-${_nextSeq++}';
     shareQueue.enqueue(
       operationId: opId,
       deviceId: device.id,
@@ -526,9 +557,9 @@ class SessionManager {
   int _nextSeq = 1;
 
   Map<String, dynamic> statusJson() => {
-        'adbReady': _adbAnyReady || _adbReadyIps.isNotEmpty,
-        'mitalkId': _mitalkId,
-        'endpoints': _discovered.length,
-        'sessions': _slots.length,
-      };
+    'deviceName': deviceName,
+    'mitalkId': _mitalkId,
+    'endpoints': _discovered.length,
+    'sessions': _slots.length,
+  };
 }

@@ -28,8 +28,8 @@ class IoUdpSocket implements UdpSocketLike {
   StreamSubscription<RawSocketEvent>? _subscription;
 
   IoUdpSocket._(this._socket, InternetAddress boundAddress, int boundPort)
-      : localAddress = boundAddress,
-        localPort = boundPort {
+    : localAddress = boundAddress,
+      localPort = boundPort {
     _subscription = _socket.listen((event) {
       if (event == RawSocketEvent.read) {
         while (true) {

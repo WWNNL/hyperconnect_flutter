@@ -18,7 +18,8 @@ import 'file_stream.dart';
 import 'file_transport.dart';
 
 const String shareService = 'com.xiaomi.hyperConnect:miLyraShareTransfer';
-const String phoneShareService = 'com.miui.mishare.connectivity:miLyraShareTransfer';
+const String phoneShareService =
+    'com.miui.mishare.connectivity:miLyraShareTransfer';
 
 bool isClipboardService(String service) =>
     service == 'com.xiaomi.hyperConnect:universalClipboard' ||
@@ -68,28 +69,35 @@ Uint8List syncReplyForService({
     ...wireMessage(5, feature),
     ...wireMessage(6, encrypted),
   ]);
-  return Uint8List.fromList([
-    ...wireInteger(1, 5),
-    ...wireMessage(6, sync),
-  ]);
+  return Uint8List.fromList([...wireInteger(1, 5), ...wireMessage(6, sync)]);
 }
 
 class IncomingChannel {
   final int peerId;
   final int nonce;
   final String service;
-  const IncomingChannel({required this.peerId, required this.nonce, required this.service});
+  const IncomingChannel({
+    required this.peerId,
+    required this.nonce,
+    required this.service,
+  });
 }
 
 class ChannelControl {
   final int kind;
   final int messageId;
   final Uint8List body;
-  const ChannelControl({required this.kind, required this.messageId, required this.body});
+  const ChannelControl({
+    required this.kind,
+    required this.messageId,
+    required this.body,
+  });
 }
 
 ChannelControl? channelControl(List<int> rawPacket) {
-  final packet = rawPacket is Uint8List ? rawPacket : Uint8List.fromList(rawPacket);
+  final packet = rawPacket is Uint8List
+      ? rawPacket
+      : Uint8List.fromList(rawPacket);
   if (packet.length < 16 || packet.length > 65535) {
     throw const FormatException('Invalid channel control length');
   }
@@ -179,10 +187,13 @@ Uint8List _numberBytes(List<WireField> fields, int id) {
 }
 
 PortRequest portRequestFromControl(ChannelControl control) {
-  if (control.kind != 2) throw const FormatException('Expected peer-port request');
-  if (control.body.length > 512) throw const FormatException('Oversized peer-port request');
+  if (control.kind != 2)
+    throw const FormatException('Expected peer-port request');
+  if (control.body.length > 512)
+    throw const FormatException('Oversized peer-port request');
   final fields = wireFields(control.body);
-  if (fields == null) throw const FormatException('Malformed peer-port request');
+  if (fields == null)
+    throw const FormatException('Malformed peer-port request');
   int field(int id) {
     final value = _strictNumber(fields, id);
     if (value < 0 || value > 0xffffffff) {
@@ -196,9 +207,11 @@ PortRequest portRequestFromControl(ChannelControl control) {
     throw const FormatException('Invalid bulk client ID');
   }
   final channelType = field(2);
-  if (channelType != 1) throw const FormatException('Unsupported bulk transport type');
+  if (channelType != 1)
+    throw const FormatException('Unsupported bulk transport type');
   final tokenRaw = _strictNumber(fields, 3);
-  final tokenValid = (tokenRaw >= 0 && tokenRaw <= 0xffffffff) ||
+  final tokenValid =
+      (tokenRaw >= 0 && tokenRaw <= 0xffffffff) ||
       (tokenRaw >= -0x80000000 && tokenRaw < 0);
   if (!tokenValid) throw const FormatException('Invalid bulk nonce width');
   final token = tokenRaw & 0xffffffff;
@@ -241,7 +254,8 @@ class PortBinding {
   });
 
   static PortBinding fromUserInfo(List<int> user) {
-    if (user.length > 4096) throw const FormatException('Oversized bulk user info');
+    if (user.length > 4096)
+      throw const FormatException('Oversized bulk user info');
     final fields = wireFields(user);
     if (fields == null) throw const FormatException('Malformed bulk user info');
     final platform = _strictNumber(fields, 1);
@@ -250,7 +264,8 @@ class PortBinding {
     }
     final config = _numberBytes(fields, 10);
     final configFields = wireFields(config);
-    if (configFields == null) throw const FormatException('Malformed bulk config');
+    if (configFields == null)
+      throw const FormatException('Malformed bulk config');
     final clientId = _strictNumber(configFields, 1);
     if (clientId < 0 || clientId > 0xffffffff) {
       throw const FormatException('Missing bulk client ID');
@@ -269,11 +284,15 @@ class PortBinding {
 
   void verify(PortRequest request) {
     if (request.channelType != 1 || clientId != request.clientId) {
-      throw const FormatException('Bulk control identity differs from authenticated request');
+      throw const FormatException(
+        'Bulk control identity differs from authenticated request',
+      );
     }
     if (!constantTimeEquals(transferKey, request.transferKey) ||
         !constantTimeEquals(userKey, request.userKey)) {
-      throw const FormatException('Bulk control keys differ from authenticated request');
+      throw const FormatException(
+        'Bulk control keys differ from authenticated request',
+      );
     }
   }
 }
@@ -295,14 +314,17 @@ IncomingChannel? incomingChannel(
 
   if ((numberOrNull(logical, 4) ?? 0) != 0) return null;
   final fieldsLogical = wireFields(logical);
-  if (fieldsLogical == null) throw const FormatException('Malformed logical frame');
+  if (fieldsLogical == null)
+    throw const FormatException('Malformed logical frame');
   final inner = _numberBytes(fieldsLogical, 5);
   if (numberOrNull(inner, 1) != 5) return null;
   final innerFields = wireFields(inner);
-  if (innerFields == null) throw const FormatException('Malformed logical frame');
+  if (innerFields == null)
+    throw const FormatException('Malformed logical frame');
   final sync = _numberBytes(innerFields, 6);
   final syncFields = wireFields(sync);
-  if (syncFields == null) throw const FormatException('Malformed file-channel sync info');
+  if (syncFields == null)
+    throw const FormatException('Malformed file-channel sync info');
   final serviceFields = syncFields.where((f) => f.id == 4).toList();
   Uint8List? serviceName;
   if (serviceFields.isNotEmpty) {
@@ -323,18 +345,21 @@ IncomingChannel? incomingChannel(
   } else if (utf8.decode(serviceName, allowMalformed: true) ==
       'com.milink.service:universalClipboard') {
     service = 'com.milink.service:universalClipboard';
-  } else if (utf8.decode(serviceName, allowMalformed: true) == phoneShareService &&
+  } else if (utf8.decode(serviceName, allowMalformed: true) ==
+          phoneShareService &&
       destination != 0) {
     service = phoneShareService;
   } else {
     return null;
   }
-  if (logical.length > 4096) throw const FormatException('Oversized file-channel request');
+  if (logical.length > 4096)
+    throw const FormatException('Oversized file-channel request');
   if ((numberOrNull(logical, 2) ?? 0) != destination) {
     throw const FormatException('Unexpected file-channel destination');
   }
   final peerId = numberOrNull(logical, 1) ?? 0;
-  if (peerId <= 1 || peerId > 255) throw const FormatException('Invalid file-channel source');
+  if (peerId <= 1 || peerId > 255)
+    throw const FormatException('Invalid file-channel source');
   final nonceValue = numberOrNull(logical, 3);
   if (nonceValue == null || nonceValue < 0 || nonceValue > 0xffffffff) {
     throw const FormatException('Missing channel nonce');
@@ -347,7 +372,9 @@ IncomingChannel? incomingChannel(
   try {
     clear = aesGcmDecrypt(key, encrypted.sublist(0, 12), encrypted.sublist(12));
   } catch (_) {
-    throw const FormatException('File-channel credential authentication failed');
+    throw const FormatException(
+      'File-channel credential authentication failed',
+    );
   }
   final clearFields = wireFields(clear);
   if (clearFields == null || _strictNumber(clearFields, 1) != 1) {
@@ -360,7 +387,8 @@ IncomingChannel? incomingChannel(
   }
   final proof = _numberBytes(credFields, 3);
   final proofFields = wireFields(proof);
-  if (proofFields == null) throw const FormatException('Malformed file-channel proof');
+  if (proofFields == null)
+    throw const FormatException('Malformed file-channel proof');
   final challenge = _numberBytes(proofFields, 1);
   if (challenge.length != 32) {
     throw const FormatException('Invalid file-channel challenge');
@@ -388,7 +416,8 @@ IncomingChannel? incomingShareResponse(
     return null;
   }
 
-  if (numberOrNull(logical, 2) != 2 || numberOrNull(logical, 3) != nonce) return null;
+  if (numberOrNull(logical, 2) != 2 || numberOrNull(logical, 3) != nonce)
+    return null;
   final fields = wireFields(logical);
   if (fields == null) throw const FormatException('Malformed logical frame');
   final inner = _numberBytes(fields, 5);
@@ -440,7 +469,8 @@ class FileReceiver {
   final BytesAssembler _assembler = BytesAssembler();
   List<({String name, Uint8List id, int size})>? _expected;
   Uint8List? _dataKey;
-  final List<({int id, int index, FileStreamReceiver receiver})> _receivers = [];
+  final List<({int id, int index, FileStreamReceiver receiver})> _receivers =
+      [];
   List<bool> _saved = [];
   int? _savedPending;
   ReceiveManifestInfo? _manifestPending;
@@ -460,10 +490,10 @@ class FileReceiver {
     required this.receiveDirectory,
     required ServerSocket listener,
     required UdpSocketLike datagram,
-  })  : _listener = listener,
-        _datagram = datagram,
-        _started = DateTime.now(),
-        _lastActivity = DateTime.now();
+  }) : _listener = listener,
+       _datagram = datagram,
+       _started = DateTime.now(),
+       _lastActivity = DateTime.now();
 
   static Future<FileReceiver> open({
     required InternetAddress local,
@@ -472,7 +502,9 @@ class FileReceiver {
     required String receiveDirectory,
   }) async {
     if (local.isLoopback == false && local.rawAddress.every((b) => b == 0)) {
-      throw const FormatException('Bulk listener requires a specific local interface');
+      throw const FormatException(
+        'Bulk listener requires a specific local interface',
+      );
     }
     final listener = await ServerSocket.bind(local, 0);
     final port = listener.port;
@@ -492,7 +524,9 @@ class FileReceiver {
     );
     r._listenerPort = port;
     r._acceptSub = listener.listen((socket) {
-      if (r._done || socket.remoteAddress.address != r.peerIp || r._stream != null) {
+      if (r._done ||
+          socket.remoteAddress.address != r.peerIp ||
+          r._stream != null) {
         try {
           socket.destroy();
         } catch (_) {}
@@ -594,7 +628,9 @@ class FileReceiver {
     if (_sends.isNotEmpty ||
         (_clipboard != null && !completed()) ||
         (_clipboard == null && !completed())) {
-      throw const FormatException('File connection ended before transfer completed');
+      throw const FormatException(
+        'File connection ended before transfer completed',
+      );
     }
   }
 
@@ -665,11 +701,12 @@ class FileReceiver {
         return;
       }
     }
+    // Drain any buffered TCP records before treating EOF as end-of-transfer.
+    await _receivePending();
     if (_tcpEof) {
       await _finish();
       return;
     }
-    await _receivePending();
     await _sendPending();
   }
 
@@ -697,7 +734,12 @@ class FileReceiver {
           }
           final source = offer.files[index];
           await source.check();
-          reliable.send(sealBulk(transferKey, sdkStream(id, source.size, source.name, source.mime)));
+          reliable.send(
+            sealBulk(
+              transferKey,
+              sdkStream(id, source.size, source.name, source.mime),
+            ),
+          );
           _sends.add(_ClipboardSend(index, id));
         }
         reliable.flush();
@@ -743,7 +785,9 @@ class FileReceiver {
           if (complete != null && _expected == null) {
             final manifest = parseShareRequest(complete);
             final totalSize = manifest.files.fold<int>(0, (a, f) => a + f.size);
-            final firstName = manifest.files.isEmpty ? '' : manifest.files.first.name;
+            final firstName = manifest.files.isEmpty
+                ? ''
+                : manifest.files.first.name;
             _manifestPending = ReceiveManifestInfo(
               firstName: firstName,
               fileCount: manifest.files.length,
@@ -752,7 +796,8 @@ class FileReceiver {
             _saved = List.filled(manifest.files.length, false);
             _completion = shareCompletion(manifest);
             _expected = [
-              for (final f in manifest.files) (name: f.name, id: f.id, size: f.size),
+              for (final f in manifest.files)
+                (name: f.name, id: f.id, size: f.size),
             ];
             final response = shareAcceptResponse(manifest);
             reliable.send(sealBulk(transferKey, byteMessage(0, response)));
@@ -763,30 +808,41 @@ class FileReceiver {
             if (offerStream != null) {
               final expectedList = _expected;
               if (expectedList == null) {
-                throw const FormatException('Stream differs from accepted file manifest');
+                throw const FormatException(
+                  'Stream differs from accepted file manifest',
+                );
               }
               int? index;
               for (var i = 0; i < expectedList.length; i++) {
                 final e = expectedList[i];
                 if (e.name == offerStream.name &&
                     constantTimeEquals(e.id, offerStream.tag) &&
-                    (offerStream.length == null || offerStream.length == e.size)) {
+                    (offerStream.length == null ||
+                        offerStream.length == e.size)) {
                   index = i;
                   break;
                 }
               }
               if (index == null) {
-                throw const FormatException('Stream differs from accepted file manifest');
+                throw const FormatException(
+                  'Stream differs from accepted file manifest',
+                );
               }
               if (_saved[index]) {
-                throw const FormatException('File already received in this transfer');
+                throw const FormatException(
+                  'File already received in this transfer',
+                );
               }
               final existing = _receivers
                   .where((r) => r.id == offerStream.id && r.index == index)
                   .firstOrNull;
               if (existing == null) {
-                if (_receivers.any((r) => r.id == offerStream.id || r.index == index)) {
-                  throw const FormatException('Conflicting file stream identity');
+                if (_receivers.any(
+                  (r) => r.id == offerStream.id || r.index == index,
+                )) {
+                  throw const FormatException(
+                    'Conflicting file stream identity',
+                  );
                 }
                 final receiver = await FileStreamReceiver.create(
                   offerStream.id,
@@ -794,9 +850,16 @@ class FileReceiver {
                   offerStream.name,
                   expectedList[index].size,
                 );
-                _receivers.add((id: offerStream.id, index: index, receiver: receiver));
+                _receivers.add((
+                  id: offerStream.id,
+                  index: index,
+                  receiver: receiver,
+                ));
               }
-              final received = _receivers.fold<int>(0, (a, r) => a + r.receiver.received);
+              final received = _receivers.fold<int>(
+                0,
+                (a, r) => a + r.receiver.received,
+              );
               final total = expectedList.fold<int>(0, (a, e) => a + e.size);
               _progressPending = (received, total);
               final begin = streamBegin(offerStream.id);
@@ -834,12 +897,16 @@ class FileReceiver {
         if (size > rest.length) break;
         final chunk = openFileRecord(dataKey, rest.sublist(0, size));
         final idx = _receivers.indexWhere((r) => r.id == chunk.stream);
-        if (idx < 0) throw const FormatException('Unrequested file data stream');
+        if (idx < 0)
+          throw const FormatException('Unrequested file data stream');
         final r = _receivers[idx];
         if (await r.receiver.push(chunk)) {
           _saved[r.index] = true;
         }
-        final received = _receivers.fold<int>(0, (a, x) => a + x.receiver.received);
+        final received = _receivers.fold<int>(
+          0,
+          (a, x) => a + x.receiver.received,
+        );
         final total = _expected?.fold<int>(0, (a, e) => a + e.size) ?? 0;
         _progressPending = (received, total);
         consumed += size;
@@ -849,7 +916,9 @@ class FileReceiver {
       rethrow;
     } finally {
       if (consumed < bytes.length) {
-        _tcpLeftover = Uint8List.fromList(Uint8List.sublistView(bytes, consumed));
+        _tcpLeftover = Uint8List.fromList(
+          Uint8List.sublistView(bytes, consumed),
+        );
       }
     }
     if (_tcpLeftover.length > fileStreamMaxRecord + 10) {
@@ -862,7 +931,9 @@ class FileReceiver {
       final message = byteMessage(0, completion);
       final reliable = _reliable;
       if (reliable == null) {
-        throw const FormatException('File event transport closed before completion');
+        throw const FormatException(
+          'File event transport closed before completion',
+        );
       }
       reliable.send(sealBulk(transferKey, message));
       reliable.flush();

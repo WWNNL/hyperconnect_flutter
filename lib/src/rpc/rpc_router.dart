@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
-import '../core/address.dart';
 import '../runtime.dart';
 import 'rpc_server.dart';
 
@@ -73,12 +72,7 @@ class RpcRouter {
         if (active == null) {
           return {'running': false, 'status': 'idle', 'progress': 0};
         }
-        return {
-          'running': true,
-          'status': active['status'],
-          'progress': active['progress'],
-          'operationId': active['operationId'],
-        };
+        return {...active, 'running': true};
       case 'clipboard.getState':
         return _clipboardState();
       case 'clipboard.readLocal':
@@ -98,12 +92,9 @@ class RpcRouter {
         return {'accepted': true};
       case 'clipboard.setEnabled':
         return _clipboardSetEnabled(params);
-      case 'pairing.getHints':
-        return _pairingHints();
-      case 'pairing.submit':
-        return _pairingSubmit(params);
       case 'settings.get':
         return {
+          'deviceName': runtime.deviceName,
           'receiveDirectory': runtime.receiveDir,
           'mitalkId': runtime.sessionManager.mitalkId,
           'clipboardEnabled': runtime.clipboard.enabled,
@@ -138,10 +129,7 @@ class RpcRouter {
       passToken: passToken is String ? passToken : null,
       nickName: nickName is String ? nickName : null,
     );
-    return {
-      'accepted': true,
-      ...runtime.account.statusJson(),
-    };
+    return {'accepted': true, ...runtime.account.statusJson()};
   }
 
   dynamic _deviceSelect(Map<String, dynamic> params) {
@@ -195,7 +183,10 @@ class RpcRouter {
     if (device == null || !device.online || !device.canShare) {
       throw const RpcError(-32000, 'Target device is not online or connected');
     }
-    final opId = runtime.sessionManager.sendFiles(device: device, filePaths: paths);
+    final opId = runtime.sessionManager.sendFiles(
+      device: device,
+      filePaths: paths,
+    );
     return {'accepted': true, 'operationId': opId};
   }
 
@@ -213,11 +204,11 @@ class RpcRouter {
   }
 
   Map<String, dynamic> _clipboardState() => {
-        'enabled': runtime.clipboard.enabled,
-        'backend': runtime.clipboard.backend.name,
-        'changeSeq': runtime.clipboard.changeSeq,
-        'lastEvent': runtime.lastClipboardState,
-      };
+    'enabled': runtime.clipboard.enabled,
+    'backend': runtime.clipboard.backend.name,
+    'changeSeq': runtime.clipboard.changeSeq,
+    'lastEvent': runtime.lastClipboardState,
+  };
 
   dynamic _clipboardSetEnabled(Map<String, dynamic> params) {
     final enabled = params['enabled'];
@@ -230,51 +221,6 @@ class RpcRouter {
       'enabled': enabled,
     });
     return _clipboardState();
-  }
-
-  Future<dynamic> _pairingHints() async {
-    final extra = runtime.registry.sortedDevices().map((d) => d.addr.ip).toList();
-    final hints = await runtime.adb.getHints(extraCandidateIps: extra);
-    return hints.toJson();
-  }
-
-  Future<dynamic> _pairingSubmit(Map<String, dynamic> params) async {
-    final target = params['target'];
-    if (target is! String) {
-      throw const RpcError(-32602, 'Missing target');
-    }
-    final pairCode = params['pairCode'];
-    final code = pairCode is String ? pairCode : '';
-    final endpoints = runtime.browser.adbEndpoints();
-    final result = await runtime.adb.executeAddDeviceProbe(
-      target: target,
-      pairCode: code,
-      inMemoryConnect: endpoints.connect,
-      inMemoryPairing: endpoints.pairing,
-    );
-    final trimmed = target.trim();
-    String? ip;
-    if (trimmed.isNotEmpty) {
-      final hp = HostPort.tryParse(trimmed);
-      if (hp != null) {
-        ip = hp.ip;
-      } else {
-        ip = InternetAddress.tryParse(trimmed)?.address;
-      }
-    }
-    if (ip != null) {
-      runtime.sessionManager.addManualProbeIp(ip);
-    }
-    runtime.sessionManager.requestRefreshDiscovery();
-    final response = {
-      'accepted': result.ok,
-      'ok': result.ok,
-      'adbReady': result.adbReady,
-      'message': result.message,
-      'devicesCount': runtime.registry.sortedDevices().length,
-    };
-    runtime.rpcServer?.emit('pairing.result', response);
-    return response;
   }
 
   Future<dynamic> _settingsSet(Map<String, dynamic> params) async {
@@ -291,6 +237,17 @@ class RpcRouter {
       runtime.receiveDir = value;
       runtime.sessionManager.receiveDir = value;
       return {'accepted': true};
+    }
+    if (key == 'deviceName') {
+      if (value is! String) {
+        return {'accepted': false, 'reason': 'Missing deviceName value'};
+      }
+      try {
+        await runtime.setDeviceName(value);
+      } catch (e) {
+        return {'accepted': false, 'reason': e.toString()};
+      }
+      return {'accepted': true, 'deviceName': runtime.deviceName};
     }
     if (key == 'mitalkId') {
       if (value is! String) {

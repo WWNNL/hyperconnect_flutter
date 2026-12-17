@@ -79,7 +79,10 @@ void main() {
       final first = wirePacket(81, 0, 0, 0, [1]);
       first[5] = 2;
       t.ingest(first);
-      expect(() => t.ingest(wirePacket(81, 0, 1, 0, [2])), throwsFormatException);
+      expect(
+        () => t.ingest(wirePacket(81, 0, 1, 0, [2])),
+        throwsFormatException,
+      );
     });
   });
 
@@ -91,9 +94,13 @@ void main() {
       late Kcp a;
       late Kcp b;
       a = Kcp(0x12345678, aToB.add)..setNodelay(true, 20, 2, true);
-      a..setWndSize(32, 128)..setMtu(1400);
+      a
+        ..setWndSize(32, 128)
+        ..setMtu(1400);
       b = Kcp(0x12345678, bToA.add)..setNodelay(true, 20, 2, true);
-      b..setWndSize(32, 128)..setMtu(1400);
+      b
+        ..setWndSize(32, 128)
+        ..setMtu(1400);
 
       void pump() {
         for (var round = 0; round < 200; round++) {
@@ -129,9 +136,13 @@ void main() {
       late Kcp a;
       late Kcp b;
       a = Kcp(0x12345678, aToB.add)..setNodelay(true, 20, 2, true);
-      a..setWndSize(32, 128)..setMtu(1400);
+      a
+        ..setWndSize(32, 128)
+        ..setMtu(1400);
       b = Kcp(0x12345678, bToA.add)..setNodelay(true, 20, 2, true);
-      b..setWndSize(32, 128)..setMtu(1400);
+      b
+        ..setWndSize(32, 128)
+        ..setMtu(1400);
       a.send('hello kcp'.codeUnits);
       a.update(clock);
       a.flush();
@@ -160,9 +171,13 @@ void main() {
       final aToB = <Uint8List>[];
       final bToA = <Uint8List>[];
       final a = Kcp(0x12345678, aToB.add)..setNodelay(true, 20, 2, true);
-      a..setWndSize(32, 128)..setMtu(1400);
+      a
+        ..setWndSize(32, 128)
+        ..setMtu(1400);
       final b = Kcp(0x12345678, bToA.add)..setNodelay(true, 20, 2, true);
-      b..setWndSize(32, 128)..setMtu(1400);
+      b
+        ..setWndSize(32, 128)
+        ..setMtu(1400);
       for (var i = 0; i < 10; i++) {
         a.send('message-$i'.codeUnits);
       }

@@ -62,7 +62,6 @@ class _RuntimePageState extends State<RuntimePage> {
   Map<String, dynamic>? _status;
   Map<String, dynamic>? _account;
   List<Map<String, dynamic>> _devices = [];
-  Map<String, dynamic>? _hints;
   Map<String, dynamic>? _clipboardState;
   Map<String, dynamic>? _transfer;
   bool _busy = false;
@@ -72,8 +71,6 @@ class _RuntimePageState extends State<RuntimePage> {
   final _passToken = TextEditingController();
   final _nickName = TextEditingController();
   final _filePaths = TextEditingController();
-  final _pairTarget = TextEditingController();
-  final _pairCode = TextEditingController();
 
   @override
   void initState() {
@@ -136,9 +133,21 @@ class _RuntimePageState extends State<RuntimePage> {
             status == 'cancelled' ||
             status == 'rejected') {
           final name = _transfer?['fileName']?.toString() ?? '';
-          finishedMessage = status == 'completed'
-              ? '传输完成${name.isEmpty ? '' : '：$name'}'
-              : '传输结束${name.isEmpty ? '' : '：$name'}（$status）';
+          final direction = _transfer?['direction']?.toString() ?? 'send';
+          final savePath = _transfer?['savePath']?.toString();
+          if (status == 'completed') {
+            if (direction == 'receive') {
+              final where = (savePath == null || savePath.isEmpty)
+                  ? ''
+                  : '（已保存到 $savePath）';
+              finishedMessage = '接收完成${name.isEmpty ? '' : '：$name'}$where';
+            } else {
+              finishedMessage = '发送完成${name.isEmpty ? '' : '：$name'}';
+            }
+          } else {
+            final verb = direction == 'receive' ? '接收' : '发送';
+            finishedMessage = '$verb结束${name.isEmpty ? '' : '：$name'}（$status）';
+          }
         }
       }
     });
@@ -347,141 +356,66 @@ class _RuntimePageState extends State<RuntimePage> {
     }, successMessage: '已开始发送 ${paths.length} 个文件');
   }
 
-  Future<void> _submitPairing(String target, String code) async {
-    final result = await _call('pairing.submit', {
-      'target': target,
-      'pairCode': code,
-    }, silentSuccess: true);
-    if (result is Map) {
-      final ok = result['ok'] == true;
-      final message = result['message']?.toString();
-      _toast(
-        message != null && message.isNotEmpty
-            ? message
-            : (ok ? '配对成功' : '配对失败'),
-      );
-    }
-  }
-
-  Future<void> _showPairingDialog() async {
-    await showDialog<void>(
+  Future<void> _showDeviceNameDialog() async {
+    final current = (_status?['deviceName'] ?? widget.runtime.deviceName)
+        .toString();
+    final controller = TextEditingController(text: current);
+    final ok = await showDialog<bool>(
       context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final cs = Theme.of(ctx).colorScheme;
-            final hints = _hints;
-            final pairingAddrs =
-                (hints?['pairingAddrs'] as List?)
-                    ?.whereType<Object>()
-                    .toList() ??
-                const [];
-            final candidateIps =
-                (hints?['candidateIps'] as List?)
-                    ?.whereType<Object>()
-                    .toList() ??
-                const [];
-            return AlertDialog(
-              title: const Text('无线 ADB 配对'),
-              content: SizedBox(
-                width: 420,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '在手机「开发者选项 → 无线调试」中查看 IP、端口和配对码',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _field(_pairTarget, '手机 IP 或 IP:配对端口'),
-                      const SizedBox(height: 10),
-                      _field(_pairCode, '6 位配对码（可选）'),
-                      const SizedBox(height: 10),
-                      OutlinedButton.icon(
-                        onPressed: _busy
-                            ? null
-                            : () async {
-                                final result = await _call(
-                                  'pairing.getHints',
-                                  {},
-                                  silentSuccess: true,
-                                );
-                                if (result is Map && mounted) {
-                                  setState(() {
-                                    _hints = Map<String, dynamic>.from(result);
-                                  });
-                                  setDialogState(() {});
-                                }
-                              },
-                        icon: const Icon(Icons.search, size: 16),
-                        label: const Text('获取配对提示'),
-                      ),
-                      if (hints != null) ...[
-                        const SizedBox(height: 10),
-                        Text(
-                          'ADB 状态：${hints['adbReady'] == true ? '已就绪' : '未就绪'}',
-                          style: const TextStyle(fontSize: 12.5),
-                        ),
-                        if (pairingAddrs.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              '可用配对地址：${pairingAddrs.join('、')}',
-                              style: const TextStyle(fontSize: 12.5),
-                            ),
-                          ),
-                        if (candidateIps.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 6,
-                            runSpacing: 6,
-                            children: [
-                              for (final ip in candidateIps)
-                                ActionChip(
-                                  label: Text('$ip'),
-                                  onPressed: () {
-                                    _pairTarget.text = ip.toString();
-                                    setDialogState(() {});
-                                  },
-                                ),
-                            ],
-                          ),
-                        ],
-                      ],
-                    ],
-                  ),
+      builder: (ctx) => AlertDialog(
+        title: const Text('设备名称'),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: controller,
+                autofocus: true,
+                maxLength: 48,
+                decoration: const InputDecoration(
+                  labelText: '其他设备看到的本机名称',
+                  border: OutlineInputBorder(),
+                  isDense: true,
                 ),
               ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(ctx).pop(),
-                  child: const Text('关闭'),
+              const SizedBox(height: 4),
+              Text(
+                '修改后会重新连接附近设备，使新名称立即生效。',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: Theme.of(ctx).colorScheme.onSurfaceVariant,
                 ),
-                FilledButton(
-                  onPressed: _busy
-                      ? null
-                      : () {
-                          final target = _pairTarget.text.trim();
-                          if (target.isEmpty) {
-                            _toast('请输入手机 IP 或地址');
-                            return;
-                          }
-                          Navigator.of(ctx).pop();
-                          _submitPairing(target, _pairCode.text.trim());
-                        },
-                  child: const Text('配对 / 探测'),
-                ),
-              ],
-            );
-          },
-        );
-      },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
     );
+    final value = controller.text;
+    controller.dispose();
+    if (ok != true) return;
+    final result = await _call('settings.set', {
+      'key': 'deviceName',
+      'value': value,
+    }, silentSuccess: true);
+    if (!mounted) return;
+    if (result is Map && result['accepted'] == true) {
+      _toast('设备名称已更新');
+    } else if (result is Map) {
+      _toast('保存失败：${result['reason'] ?? '未知错误'}');
+    }
   }
 
   Future<void> _showDiagnostics() async {
@@ -493,13 +427,15 @@ class _RuntimePageState extends State<RuntimePage> {
     final account = _account;
     final lines = <String>[
       '后台服务: ${_connected ? '已连接' : '未连接'}',
+      '设备名称: ${_status?['deviceName'] ?? widget.runtime.deviceName}',
       'Socket: ${widget.runtime.socketPath}',
       '账号: ${account?['loggedIn'] == true ? '已登录' : '未登录'} · '
           '证书${account?['certsReady'] == true ? '已就绪' : '未就绪'}',
       if (account?['certsError'] != null) '证书错误: ${account?['certsError']}',
       '剪贴板: ${_clipboardState?['enabled'] == true ? '开启' : '关闭'} '
           '(${_clipboardState?['backend'] ?? '?'})',
-      '设备: ${_devices.length} 台 · ADB 就绪: ${supervisor?['adbReady'] ?? false}',
+      '设备: ${_devices.length} 台 · 会话: ${supervisor?['sessions'] ?? 0} · '
+          '发现端点: ${supervisor?['endpoints'] ?? 0}',
       '数据目录: ${_status?['dataDir'] ?? widget.runtime.dataDir}',
       '接收目录: ${_status?['receiveDirectory'] ?? widget.runtime.receiveDir}',
       '',
@@ -539,8 +475,6 @@ class _RuntimePageState extends State<RuntimePage> {
     _passToken.dispose();
     _nickName.dispose();
     _filePaths.dispose();
-    _pairTarget.dispose();
-    _pairCode.dispose();
     super.dispose();
   }
 
@@ -913,13 +847,39 @@ class _RuntimePageState extends State<RuntimePage> {
     );
   }
 
+  String _formatBytes(num bytes) {
+    if (bytes < 1024) return '${bytes.toInt()} B';
+    final kb = bytes / 1024;
+    if (kb < 1024) return '${kb.toStringAsFixed(1)} KB';
+    final mb = kb / 1024;
+    if (mb < 1024) return '${mb.toStringAsFixed(1)} MB';
+    return '${(mb / 1024).toStringAsFixed(2)} GB';
+  }
+
   Widget _buildTransferCard() {
     final cs = Theme.of(context).colorScheme;
     final transfer = _transfer!;
-    final progress =
-        ((transfer['progress'] as num?)?.toDouble() ?? 0).clamp(0, 100) / 100;
-    final fileName = '${transfer['fileName'] ?? '文件'}';
+    final isReceive = transfer['direction'] == 'receive';
     final status = '${transfer['status'] ?? 'running'}';
+    final currentSize = (transfer['currentSize'] as num?)?.toDouble() ?? 0;
+    final totalSize = (transfer['totalSize'] as num?)?.toDouble() ?? 0;
+    final fallbackProgress =
+        ((transfer['progress'] as num?)?.toDouble() ?? 0).clamp(0, 100) / 100;
+    final progress = totalSize > 0
+        ? (currentSize / totalSize).clamp(0.0, 1.0)
+        : fallbackProgress;
+    final fileName = '${transfer['fileName'] ?? '文件'}';
+    final fileCount = (transfer['fileCount'] as num?)?.toInt() ?? 1;
+    final statusText = switch (status) {
+      'running' => isReceive ? '接收中' : '发送中',
+      'pending' => '等待连接',
+      'waitingPeerConfirm' => '等待对方确认',
+      _ => status,
+    };
+    final sizeText = totalSize > 0
+        ? '${_formatBytes(currentSize)} / ${_formatBytes(totalSize)}'
+        : (currentSize > 0 ? _formatBytes(currentSize) : '');
+    final countText = fileCount > 1 ? ' · $fileCount 个文件' : '';
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -927,7 +887,7 @@ class _RuntimePageState extends State<RuntimePage> {
           Row(
             children: [
               _iconTile(
-                Icons.swap_horiz,
+                isReceive ? Icons.download_rounded : Icons.upload_rounded,
                 background: cs.primaryContainer,
                 foreground: cs.onPrimaryContainer,
               ),
@@ -937,7 +897,7 @@ class _RuntimePageState extends State<RuntimePage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '正在传输 · $fileName',
+                      '${isReceive ? '正在接收' : '正在发送'} · $fileName',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -947,7 +907,8 @@ class _RuntimePageState extends State<RuntimePage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '$status · ${(progress * 100).round()}%',
+                      '$statusText · ${(progress * 100).round()}%$countText'
+                      '${sizeText.isEmpty ? '' : ' · $sizeText'}',
                       style: TextStyle(
                         fontSize: 12,
                         color: cs.onSurfaceVariant,
@@ -956,21 +917,25 @@ class _RuntimePageState extends State<RuntimePage> {
                   ],
                 ),
               ),
-              IconButton(
-                tooltip: '取消传输',
-                icon: const Icon(Icons.close, size: 18),
-                onPressed: _busy
-                    ? null
-                    : () =>
-                          _call('transfer.cancel', {}, successMessage: '已取消传输'),
-              ),
+              if (!isReceive)
+                IconButton(
+                  tooltip: '取消传输',
+                  icon: const Icon(Icons.close, size: 18),
+                  onPressed: _busy
+                      ? null
+                      : () => _call(
+                          'transfer.cancel',
+                          {},
+                          successMessage: '已取消传输',
+                        ),
+                ),
             ],
           ),
           const SizedBox(height: 10),
           ClipRRect(
             borderRadius: BorderRadius.circular(4),
             child: LinearProgressIndicator(
-              value: progress <= 0 ? null : progress,
+              value: totalSize > 0 || fallbackProgress > 0 ? progress : null,
               minHeight: 6,
             ),
           ),
@@ -991,9 +956,9 @@ class _RuntimePageState extends State<RuntimePage> {
           label: const Text('发送文件'),
         ),
         OutlinedButton.icon(
-          onPressed: _busy ? null : _showPairingDialog,
-          icon: const Icon(Icons.wifi_tethering, size: 18),
-          label: const Text('无线 ADB 配对'),
+          onPressed: _busy ? null : _showDeviceNameDialog,
+          icon: const Icon(Icons.edit_outlined, size: 18),
+          label: const Text('设备名称'),
         ),
       ],
     );
@@ -1004,7 +969,13 @@ class _RuntimePageState extends State<RuntimePage> {
     final selected = _devices.where((d) => d['selected'] == true).firstOrNull;
     final clipboardEnabled = _clipboardState?['enabled'] == true;
     final transferRunning =
-        _transfer != null && _transfer!['status'] != 'completed';
+        _transfer != null &&
+        !const [
+          'completed',
+          'failed',
+          'cancelled',
+          'rejected',
+        ].contains(_transfer!['status']);
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(

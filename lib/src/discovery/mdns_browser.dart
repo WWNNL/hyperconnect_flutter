@@ -13,11 +13,7 @@ import 'interfaces.dart';
 const String mdnsGroupAddress = '224.0.0.251';
 const int mdnsPort = 5353;
 
-const List<String> mdnsQueryServices = [
-  '_lyra-mdns._udp.local',
-  '_adb-tls-connect._tcp.local',
-  '_adb-tls-pairing._tcp.local',
-];
+const List<String> mdnsQueryServices = ['_lyra-mdns._udp.local'];
 
 class MdnsDatagram {
   final Uint8List data;
@@ -27,7 +23,12 @@ class MdnsDatagram {
 
 abstract class MdnsTransport {
   Future<void> joinMulticast(InternetAddress group, NetworkInterface? iface);
-  void send(Uint8List data, InternetAddress dest, int port, {NetworkInterface? iface});
+  void send(
+    Uint8List data,
+    InternetAddress dest,
+    int port, {
+    NetworkInterface? iface,
+  });
   Stream<MdnsDatagram> get inbound;
   Future<void> close();
 }
@@ -44,7 +45,9 @@ class RawMdnsTransport implements MdnsTransport {
           final datagram = socket.receive();
           if (datagram == null) break;
           if (!_controller.isClosed) {
-            _controller.add(MdnsDatagram(datagram.data, datagram.address.address));
+            _controller.add(
+              MdnsDatagram(datagram.data, datagram.address.address),
+            );
           }
         }
       }
@@ -71,7 +74,10 @@ class RawMdnsTransport implements MdnsTransport {
   }
 
   @override
-  Future<void> joinMulticast(InternetAddress group, NetworkInterface? iface) async {
+  Future<void> joinMulticast(
+    InternetAddress group,
+    NetworkInterface? iface,
+  ) async {
     try {
       if (iface != null) {
         socket.joinMulticast(group, iface);
@@ -82,7 +88,12 @@ class RawMdnsTransport implements MdnsTransport {
   }
 
   @override
-  void send(Uint8List data, InternetAddress dest, int port, {NetworkInterface? iface}) {
+  void send(
+    Uint8List data,
+    InternetAddress dest,
+    int port, {
+    NetworkInterface? iface,
+  }) {
     try {
       if (iface != null) {
         socket.multicastInterface = iface;
@@ -102,15 +113,6 @@ class RawMdnsTransport implements MdnsTransport {
   }
 }
 
-class AdbServiceEndpoints {
-  final List<HostPort> connect;
-  final List<HostPort> pairing;
-  const AdbServiceEndpoints({this.connect = const [], this.pairing = const []});
-
-  @override
-  String toString() => 'AdbServiceEndpoints(connect=$connect, pairing=$pairing)';
-}
-
 class MdnsBrowser {
   MdnsTransport? _transport;
   StreamSubscription<MdnsDatagram>? _subscription;
@@ -120,11 +122,8 @@ class MdnsBrowser {
 
   final Duration queryInterval;
   final Duration endpointTtl;
-  final Duration adbTtl;
 
   final Map<String, DiscoveredEndpoint> _endpoints = {};
-  final Map<String, ({HostPort addr, DateTime seen})> _adbConnect = {};
-  final Map<String, ({HostPort addr, DateTime seen})> _adbPairing = {};
   final List<String> _unicastPeers = [];
   final List<String> _localAddresses = [];
 
@@ -134,10 +133,9 @@ class MdnsBrowser {
     DateTime Function()? now,
     this.queryInterval = const Duration(seconds: 4),
     this.endpointTtl = const Duration(seconds: 20),
-    this.adbTtl = const Duration(seconds: 30),
-  })  : _transport = transport,
-        _interfaceProvider = interfaceProvider ?? listUsableIpv4Interfaces,
-        _now = now ?? DateTime.now;
+  }) : _transport = transport,
+       _interfaceProvider = interfaceProvider ?? listUsableIpv4Interfaces,
+       _now = now ?? DateTime.now;
 
   void setUnicastPeers(List<String> peers) {
     _unicastPeers
@@ -162,7 +160,6 @@ class MdnsBrowser {
           await sendQuery();
         } catch (_) {}
         endpoints();
-        adbEndpoints();
       });
     }
   }
@@ -186,11 +183,10 @@ class MdnsBrowser {
     for (final iface in interfaces) {
       await transport.joinMulticast(group, iface.networkInterface);
     }
-    final mcastPackets = [
-      for (final s in mdnsQueryServices) buildPtrQuery(s),
-    ];
+    final mcastPackets = [for (final s in mdnsQueryServices) buildPtrQuery(s)];
     final ucastPackets = [
-      for (final s in mdnsQueryServices) buildPtrQuery(s, unicastResponse: true),
+      for (final s in mdnsQueryServices)
+        buildPtrQuery(s, unicastResponse: true),
     ];
     for (final iface in interfaces) {
       for (final packet in mcastPackets) {
@@ -201,7 +197,8 @@ class MdnsBrowser {
     for (final rawIp in _unicastPeers) {
       final addr = InternetAddress.tryParse(rawIp.trim());
       if (addr == null || addr.type != InternetAddressType.IPv4) continue;
-      if (isLocalAddress(addr.address) || probed.contains(addr.address)) continue;
+      if (isLocalAddress(addr.address) || probed.contains(addr.address))
+        continue;
       probed.add(addr.address);
       for (final packet in ucastPackets) {
         transport.send(packet, addr, mdnsPort);
@@ -213,21 +210,6 @@ class MdnsBrowser {
     final response = parseDnsResponse(data);
     if (response == null) return;
     final now = _now();
-    for (final entry in response.srvRecords.entries) {
-      final instance = entry.key;
-      final srv = entry.value;
-      if (srv.port == 0) continue;
-      final ip = response.aRecords[srv.target] ?? srcIp;
-      final parsedIp = InternetAddress.tryParse(ip);
-      if (parsedIp == null || parsedIp.type != InternetAddressType.IPv4) continue;
-      final addr = HostPort(parsedIp, srv.port);
-      if (isLocalAddress(ip)) continue;
-      if (instance.contains('._adb-tls-connect._tcp')) {
-        _adbConnect[instance] = (addr: addr, seen: now);
-      } else if (instance.contains('._adb-tls-pairing._tcp')) {
-        _adbPairing[instance] = (addr: addr, seen: now);
-      }
-    }
     for (final txt in response.txtRecords) {
       if (!txt.owner.contains('_lyra-mdns._udp')) continue;
       String? appData;
@@ -253,7 +235,8 @@ class MdnsBrowser {
       }
       ip ??= srcIp;
       final parsedIp = InternetAddress.tryParse(ip);
-      if (parsedIp == null || parsedIp.type != InternetAddressType.IPv4) continue;
+      if (parsedIp == null || parsedIp.type != InternetAddressType.IPv4)
+        continue;
       if (isLocalAddress(ip)) continue;
       final deviceIdHex = hexLower(ad.deviceId);
       final model = ad.model != null && !ad.model!.codeUnits.any(_isControl)
@@ -269,29 +252,17 @@ class MdnsBrowser {
     }
   }
 
-  static bool _isControl(int c) => c < 0x20 || c == 0x7f || (c >= 0x80 && c <= 0x9f);
+  static bool _isControl(int c) =>
+      c < 0x20 || c == 0x7f || (c >= 0x80 && c <= 0x9f);
 
   List<DiscoveredEndpoint> endpoints() {
     final now = _now();
-    _endpoints.removeWhere((_, ep) => now.difference(ep.lastSeen) >= endpointTtl);
+    _endpoints.removeWhere(
+      (_, ep) => now.difference(ep.lastSeen) >= endpointTtl,
+    );
     final list = _endpoints.values.toList()
       ..sort((a, b) => a.addr.toString().compareTo(b.addr.toString()));
     return list;
-  }
-
-  AdbServiceEndpoints adbEndpoints() {
-    final now = _now();
-    _adbConnect.removeWhere((_, v) => now.difference(v.seen) >= adbTtl);
-    _adbPairing.removeWhere((_, v) => now.difference(v.seen) >= adbTtl);
-    final connect = <HostPort>[];
-    for (final v in _adbConnect.values) {
-      if (!connect.contains(v.addr)) connect.add(v.addr);
-    }
-    final pairing = <HostPort>[];
-    for (final v in _adbPairing.values) {
-      if (!pairing.contains(v.addr)) pairing.add(v.addr);
-    }
-    return AdbServiceEndpoints(connect: connect, pairing: pairing);
   }
 
   Future<void> stop() async {

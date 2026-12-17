@@ -66,7 +66,9 @@ Uint8List openBulk(List<int> key32, List<int> raw) {
   int header;
   if (packet[0] == 0x81 && packet[1] == 0x04) {
     header = 4;
-  } else if (packet[0] == 0x82 && (packet[1] == 0x18 || packet[1] == 0x58) && packet.length >= 8) {
+  } else if (packet[0] == 0x82 &&
+      (packet[1] == 0x18 || packet[1] == 0x58) &&
+      packet.length >= 8) {
     if (packet[4] != 0 || packet[5] != 0 || packet[6] != 0 || packet[7] != 1) {
       throw const FormatException('Multipart bulk packet requires reassembly');
     }
@@ -92,7 +94,9 @@ Uint8List? negotiationReply(List<int> input, int serverId) {
   int integer(int tag) {
     final matching = fields.where((f) => f.tag == tag).toList();
     if (matching.length != 1) {
-      throw const FormatException('Missing or duplicate bulk client-info field');
+      throw const FormatException(
+        'Missing or duplicate bulk client-info field',
+      );
     }
     final node = matching.first;
     if (node.kind != 3 || node.value.length != 4) {
@@ -120,7 +124,8 @@ Uint8List? negotiationReply(List<int> input, int serverId) {
 
 Uint8List dataSocketOffer(int port, List<int> challenge16) {
   if (port == 0) throw const FormatException('Invalid file data socket port');
-  if (challenge16.length != 16) throw const FormatException('Invalid challenge length');
+  if (challenge16.length != 16)
+    throw const FormatException('Invalid challenge length');
   final handshake = <int>[
     ...tlv(3, 0, u32be(0)),
     ...tlv(3, 1, u32be(1)),
@@ -225,7 +230,11 @@ Uint8List sdkBytes(List<int> bytes) {
 }
 
 Uint8List sdkStream(int id, int size, String name, String mime) {
-  if (id <= 0 || id > 0x7fffffff || size < 0 || size > maxFileSize || !validName(name)) {
+  if (id <= 0 ||
+      id > 0x7fffffff ||
+      size < 0 ||
+      size > maxFileSize ||
+      !validName(name)) {
     throw const FormatException('Invalid clipboard stream');
   }
   final mimeBytes = ascii.encode(mime);

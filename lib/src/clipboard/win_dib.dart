@@ -86,9 +86,13 @@ import 'dart:typed_data';
     for (var x = 0; x < width; x++) {
       var pixel = 0;
       if (bitCount == 24) {
-        pixel = dib[srcOffset] | (dib[srcOffset + 1] << 8) | (dib[srcOffset + 2] << 16);
+        pixel =
+            dib[srcOffset] |
+            (dib[srcOffset + 1] << 8) |
+            (dib[srcOffset + 2] << 16);
       } else {
-        pixel = (dib[srcOffset] |
+        pixel =
+            (dib[srcOffset] |
                 (dib[srcOffset + 1] << 8) |
                 (dib[srcOffset + 2] << 16) |
                 (dib[srcOffset + 3] << 24)) &

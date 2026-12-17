@@ -21,7 +21,6 @@ import 'core/crypto.dart';
 import 'core/http_client.dart';
 import 'core/paths.dart';
 import 'core/private_store.dart';
-import 'pairing/adb.dart';
 import 'rpc/rpc_router.dart';
 import 'rpc/rpc_server.dart';
 import 'transfer/share_queue.dart';
@@ -35,7 +34,6 @@ class AppRuntime {
   late final ClipboardManager clipboard;
   late final ShareQueue shareQueue;
   final DeviceRegistry registry = DeviceRegistry();
-  late final AdbService adb;
   late final MdnsBrowser browser;
   late final SessionManager sessionManager;
   late final QrLoginCoordinator qrLogin;
@@ -46,6 +44,7 @@ class AppRuntime {
   Map<String, dynamic>? activeTransfer;
   Map<String, dynamic>? lastClipboardState;
   bool _started = false;
+  String _deviceName = localDeviceName();
 
   ClipboardPeerService? _peerService;
   bool _peerStarting = false;
@@ -61,24 +60,23 @@ class AppRuntime {
     String? receiveDir,
     String? socketPath,
     HttpTransport? http,
-    AdbService? adbService,
     ClipboardBackend? clipboardBackend,
     ClipboardManager? clipboardManager,
     MdnsBrowser? mdnsBrowser,
     SessionTimings? timings,
     String? initialMitalkId,
     bool clipboardEnabled = true,
-  })  : dataDir = dataDir ?? defaultDataDir(),
-        receiveDir = receiveDir ?? defaultDownloadDir(),
-        socketPath = socketPath ?? defaultSocketPath() {
+  }) : dataDir = dataDir ?? defaultDataDir(),
+       receiveDir = receiveDir ?? defaultDownloadDir(),
+       socketPath = socketPath ?? defaultSocketPath() {
     account = AccountManager(dataDir: this.dataDir, http: http);
-    clipboard = clipboardManager ??
+    clipboard =
+        clipboardManager ??
         ClipboardManager(
           backend: clipboardBackend ?? ProcessClipboardBackend(),
           enabled: clipboardEnabled,
         );
     shareQueue = ShareQueue();
-    adb = adbService ?? AdbService();
     browser = mdnsBrowser ?? MdnsBrowser();
     sessionManager = SessionManager(
       dataDir: this.dataDir,
@@ -88,7 +86,6 @@ class AppRuntime {
       shareQueue: shareQueue,
       clipboard: clipboard,
       registry: registry,
-      adb: adb,
       emit: _emit,
       onPhoneClipboardText: _onPhoneClipboardText,
       timings: timings ?? const SessionTimings(),
@@ -106,23 +103,30 @@ class AppRuntime {
 
   bool get isStarted => _started;
 
+  String get deviceName => _deviceName;
+
+  Future<void> setDeviceName(String raw) async {
+    final name = normalizeDeviceName(raw);
+    if (name == _deviceName) return;
+    _deviceName = name;
+    await privateSaveString(p.join(dataDir, 'device-name.txt'), name);
+    _peerService?.updateDeviceName(name);
+    await sessionManager.applyDeviceName(name);
+    _emit('settings.deviceNameChanged', {'deviceName': name});
+  }
+
   void _emit(String event, Map<String, dynamic> params) {
     if (event == 'transfer.progress') {
       final status = params['status'];
-      final terminal = status == 'completed' ||
+      final terminal =
+          status == 'completed' ||
           status == 'failed' ||
           status == 'cancelled' ||
           status == 'rejected';
       if (terminal) {
         activeTransfer = null;
       } else {
-        activeTransfer = {
-          'operationId': params['operationId'],
-          'deviceId': params['deviceId'],
-          'status': status,
-          'progress': params['progress'],
-          'direction': params['direction'],
-        };
+        activeTransfer = Map<String, dynamic>.from(params);
       }
     } else if (event == 'clipboard.stateChanged') {
       lastClipboardState = params;
@@ -137,6 +141,15 @@ class AppRuntime {
     if (_started) return;
     await Directory(dataDir).create(recursive: true);
     await Directory(receiveDir).create(recursive: true);
+    final savedName = await readFileStringIfExists(
+      p.join(dataDir, 'device-name.txt'),
+    );
+    if (savedName != null) {
+      try {
+        _deviceName = normalizeDeviceName(savedName);
+      } catch (_) {}
+    }
+    sessionManager.deviceName = _deviceName;
     await account.restoreCachedSession();
     await _maybeStartPeerService();
     if (enableRpc) {
@@ -167,13 +180,15 @@ class AppRuntime {
       final key = sha256Bytes(utf8.encode(pem));
       final service = ClipboardPeerService(
         key: key,
-        deviceName: localDeviceName(),
+        deviceName: _deviceName,
         onRemoteText: _onPeerText,
         onRemoteImage: _onPeerImage,
       );
       await service.start();
       _peerService = service;
-      stderr.writeln('[hyperconnect] LAN clipboard peer service started (id=${service.id})');
+      stderr.writeln(
+        '[hyperconnect] LAN clipboard peer service started (id=${service.id})',
+      );
     } catch (e) {
       stderr.writeln('[hyperconnect] LAN clipboard peer service failed: $e');
     } finally {
@@ -199,15 +214,21 @@ class AppRuntime {
           _lastTextHash = hash;
           await sessionManager.broadcastLocalClipboardContent(update.content);
           _peerService?.broadcastText(text);
-          stderr.writeln('[hyperconnect] local clipboard changed: text (${utf8.encode(text).length} bytes)');
+          stderr.writeln(
+            '[hyperconnect] local clipboard changed: text (${utf8.encode(text).length} bytes)',
+          );
         case ClipboardImage(:final name, :final bytes):
           await sessionManager.broadcastLocalClipboardContent(update.content);
           await _broadcastLocalImageToPeers(name, 'image/png', bytes);
-          stderr.writeln('[hyperconnect] local clipboard changed: image (${bytes.length} bytes)');
+          stderr.writeln(
+            '[hyperconnect] local clipboard changed: image (${bytes.length} bytes)',
+          );
         case ClipboardFiles(:final paths):
           await sessionManager.broadcastLocalClipboardContent(update.content);
           await _broadcastLocalImageFileToPeers(paths);
-          stderr.writeln('[hyperconnect] local clipboard changed: files (${paths.length})');
+          stderr.writeln(
+            '[hyperconnect] local clipboard changed: files (${paths.length})',
+          );
         case ClipboardUnsupported():
           break;
       }
@@ -229,7 +250,11 @@ class AppRuntime {
     return null;
   }
 
-  Future<void> _broadcastLocalImageToPeers(String fileName, String mime, Uint8List bytes) async {
+  Future<void> _broadcastLocalImageToPeers(
+    String fileName,
+    String mime,
+    Uint8List bytes,
+  ) async {
     final hash = hexLower(sha256Bytes(bytes));
     if (hash == _lastImageHash) return;
     _lastImageHash = hash;
@@ -246,7 +271,11 @@ class AppRuntime {
         final stat = await file.stat();
         if (stat.size <= 0 || stat.size > clipboardPeerMaxImageBytes) continue;
         final bytes = await file.readAsBytes();
-        final fileName = path.split(Platform.pathSeparator).last.split('/').last;
+        final fileName = path
+            .split(Platform.pathSeparator)
+            .last
+            .split('/')
+            .last;
         await _broadcastLocalImageToPeers(fileName, mime, bytes);
         return;
       } catch (_) {}
@@ -269,7 +298,9 @@ class AppRuntime {
       final seq = await clipboard.writeRemoteImage(fileName, mime, bytes);
       _lastClipCount = seq;
       _lastImageHash = hash;
-      stderr.writeln('[hyperconnect] received clipboard image from LAN peer: $fileName ($mime, ${bytes.length} bytes)');
+      stderr.writeln(
+        '[hyperconnect] received clipboard image from LAN peer: $fileName ($mime, ${bytes.length} bytes)',
+      );
     } catch (e) {
       stderr.writeln('[hyperconnect] apply remote clipboard image failed: $e');
     }
@@ -283,7 +314,10 @@ class AppRuntime {
     unawaited(_applyRemoteClipboardText(text, broadcastToPeers: false));
   }
 
-  Future<void> _applyRemoteClipboardText(String text, {required bool broadcastToPeers}) async {
+  Future<void> _applyRemoteClipboardText(
+    String text, {
+    required bool broadcastToPeers,
+  }) async {
     if (text.isEmpty) return;
     final hash = hexLower(sha256Bytes(utf8.encode(text)));
     if (hash == _lastTextHash) return;
@@ -319,9 +353,14 @@ class AppRuntime {
 
   Future<Map<String, dynamic>> statusSnapshot() async {
     return {
-      'platform': 'linux',
+      'platform': Platform.isMacOS
+          ? 'macos'
+          : Platform.isWindows
+          ? 'windows'
+          : 'linux',
       'hostVersion': '0.1.0-flutter',
       'protocolVersion': '1.0.0',
+      'deviceName': _deviceName,
       'dataDir': dataDir,
       'receiveDirectory': receiveDir,
       'socketPath': socketPath,

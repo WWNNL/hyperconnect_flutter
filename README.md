@@ -13,14 +13,15 @@ Rust 守护进程 `mi-continuity-linux` 的部分核心能力，协议常量、�
 | 模块 | 说明 |
 |---|---|
 | 账号与设备证书 | 小米账号 `passToken → miconnect serviceToken` 登录、**扫码登录**（`longPolling/loginUrl` 获取二维码 → 长轮询扫码确认 → `passToken`/`ssecurity`/`location` → STS `clientSign` 换取 `serviceToken` → 自动申请证书）、加密 API 请求（AES-256-GCM + SHA-256 签名）、P-256 设备密钥/CSR 生成、`lv2-cert.pem` / `device-cert.pem` 证书申请、会话缓存与原子持久化（0600） |
-| 局域网设备发现 | 手写 DNS/mDNS 编解码（压缩指针、PTR/SRV/TXT/A、单题 QDCOUNT=1、QU 0x8001 单播探测）、`_lyra-mdns._udp` AppData 解析、`_adb-tls-connect/_pairing` SRV 发现、多网卡过滤（loopback / 169.254/16 / 198.18/15 / TUN）、20s/30s TTL、`last-endpoints.json` 缓存与回退 |
-| 小米互传 | `miLyraShareTransfer` 完整链路：Lyra 握手后的 file channel 协商、Express/SDK TLV 帧、manifest/accept/stream offer/stream begin/result/completion、KCP 事件通道（conv 0x12345678）、独立 TCP 数据通道（AES-128-GCM 记录 + TLV footer）、流式落盘（临时文件 + 校验 + hardlink 原子发布 + 重名处理）、双向互传与进度/取消/拒绝状态机 |
+| 局域网设备发现 | 手写 DNS/mDNS 编解码（压缩指针、PTR/SRV/TXT/A、单题 QDCOUNT=1、QU 0x8001 单播探测）、`_lyra-mdns._udp` AppData 解析、多网卡过滤（loopback / 169.254/16 / 198.18/15 / TUN）、20s TTL、`last-endpoints.json` 缓存与回退 |
+| 小米互传 | `miLyraShareTransfer` 完整链路：Lyra 握手后的 file channel 协商、Express/SDK TLV 帧、manifest/accept/stream offer/stream begin/result/completion、KCP 事件通道（conv 0x12345678）、独立 TCP 数据通道（AES-128-GCM 记录 + TLV footer）、流式落盘（临时文件 + 校验 + hardlink 原子发布 + 重名处理）、PC→手机发送与**手机→PC 文件/视频自动接收**（保存到接收目录，支持 MP4/MOV/MKV/WebM/AVI 等常见视频格式）、双向进度/取消/拒绝状态机 |
 | 跨设备剪贴板 | `message_center` 文本/文件公告编解码（≤3072 字节文本、图片/文件公告、序列号 1..127 轮转）、`clipboard_files` Offer（元数据/文件请求响应、图片快照、指纹复检、16KiB 分块）、350ms 轮询、摘要去重、回环抑制；支持文本、RGBA 图片（PNG 编码）、X11 文件 URI 列表；**KDE Wayland 通过 Klipper D-Bus (`org.kde.klipper.klipper`) 读写剪贴板**，避免后台 GTK/XWayland 读到旧内容或无法写入；**PC↔PC 剪贴板同步**：同一小米账号下的多个桌面实例通过 LAN（UDP 45654 广播/组播 + 随机端口 TCP）直接互传文本与图片（PNG/JPG/GIF/SVG/WebP/BMP，≤32MiB），AES-256-GCM 密钥由账号 `lv2-cert.pem` 派生；支持从文件管理器复制图片文件（Windows CF_HDROP、macOS file URL、Linux text/uri-list）按原始格式同步，接收端写入系统剪贴板 |
-| 应用内配对 | ADB 工具解析、`adb devices` / `adb mdns services` 解析、`adb pair`、`adb connect`、遗留端口 5555 回退、5s 配对轮询、IP/端口校验、配对提示（candidateIps / pairingAddrs / adbReady）、手动 IP 单播探测 |
-| 断连检测与状态细分 | Lyra 20s 认证超时、4s KCP ping、10s 无活动/6s 未确认断连、mDNS 20s / ADB 30s TTL、会话 2s→20s 指数退避、设备列表按 id 去重排序、`adbReady` 全局/IP 细分、`connectionState` / `adbState` / `statusLabel` / capabilities |
-| RPC 接口面 | Unix Socket JSON-RPC 2.0（4 字节大端长度帧，16MiB 上限，0600 权限，多客户端，事件广播）：账号、设备、互传、剪贴板、配对、设置与系统状态 |
+| 自定义设备名称 | 界面「设备名称」或 RPC `settings.set {key:"deviceName"}` 修改并持久化到数据目录 `device-name.txt`（0600）；修改后重启会话并重新广播，使手机/其他 PC 立即看到新名称；未设置时回退 `HYPERCONNECT_DEVICE_NAME` / 主机名 |
+| 接收进度条 | 手机→PC 文件/视频接收过程通过 `transfer.progress` / `transfer.getStatus` 暴露进度、当前字节、总字节、文件名与保存目录，界面显示独立接收进度卡，完成后提示保存路径 |
+| 断连检测与状态细分 | Lyra 20s 认证超时、4s KCP ping、10s 无活动/6s 未确认断连、mDNS 20s TTL、会话 2s→20s 指数退避、设备列表按 id 去重排序、`connectionState` / `statusLabel` / capabilities |
+| RPC 接口面 | Unix Socket JSON-RPC 2.0（4 字节大端长度帧，16MiB 上限，0600 权限，多客户端，事件广播）：账号、设备、互传、剪贴板、设置与系统状态 |
 
-**不包含**（范围外）：scrcpy 妙享桌面/最近应用投屏、画质档案、云服务/小爱/米家界面、Windows 专有模块、原版 Electron 客户端契约兼容。
+**不包含**（范围外）：投屏/屏幕镜像、ADB 无线调试配对、云服务/小爱/米家界面、原版 Electron 客户端契约兼容。
 
 ## 目录结构
 
@@ -40,12 +41,11 @@ hyperconnect_flutter/
 │     │                               # file_channel(FileReceiver), file_offer, share_queue, share_sender
 │     ├─ clipboard/                   # message_center, clipboard_files, clipboard_manager,
 │     │                               # clipboard_backend(Memory/Process), gtk_clipboard_backend
-│     ├─ pairing/                     # adb.dart（解析 + AdbService）
 │     ├─ devices/                     # device_registry.dart
 │     └─ rpc/                         # rpc_server, rpc_router, rpc_client
 ├─ bin/hyperconnect_daemon.dart       # 无头守护进程入口
 ├─ linux/runner/my_application.cc     # GTK 剪贴板 MethodChannel（hyperconnect_flutter/clipboard）
-└─ test/                              # 65 个单元/集成测试（见下）
+└─ test/                              # 单元/集成测试（见下）
 ```
 
 ## RPC 接口
@@ -59,7 +59,7 @@ hyperconnect_flutter/
 | 方法 | 参数 | 结果 |
 |---|---|---|
 | `system.ping` | — | `{ok:true}` |
-| `system.getStatus` | — | `{platform,hostVersion,protocolVersion,dataDir,receiveDirectory,socketPath,account,clipboard,supervisor,devicesCount}` |
+| `system.getStatus` | — | `{platform,hostVersion,protocolVersion,deviceName,dataDir,receiveDirectory,socketPath,account,clipboard,supervisor,devicesCount}` |
 | `account.getStatus` | — | `{loggedIn,userId,cUserId,displayName,tokenAvailable(=certsReady),certsReady,certsError,nickName,hasPassToken}` |
 | `account.sync` | `{loggedIn:bool,userId?,cUserId?,passToken?,nickName?}` | `{accepted:true,...accountStatus}`；`certsError` 给出失败原因 |
 | `account.logout` | — | accountStatus |
@@ -74,22 +74,20 @@ hyperconnect_flutter/
 | `device.probe` | `{ip}` | `{accepted:true}`（加入手动单播探测并刷新 mDNS） |
 | `transfer.send` | `{deviceId,filePaths:[string]}` | `{accepted:true,operationId:"ft-linux-<ms>-<seq>"}` |
 | `transfer.cancel` | `{operationId?}` | `{accepted:bool,operationId?,reason?}` |
-| `transfer.getStatus` | — | `{running:false,status:"idle",progress:0}` 或 `{running:true,status,progress,operationId}` |
+| `transfer.getStatus` | — | `{running:false,status:"idle",progress:0}` 或 `{running:true,...TransferUpdate}`（含 direction/currentSize/totalSize/fileName/savePath） |
 | `clipboard.getState` | — | `{enabled,backend,changeSeq,lastEvent}` |
 | `clipboard.readLocal` | — | `{text,files,hasImage,backend}`（读取当前本机剪贴板，用于诊断） |
 | `clipboard.writeLocal` | `{text}` | `{accepted:true}` |
 | `clipboard.setEnabled` | `{enabled:bool}` | clipboardState |
-| `pairing.getHints` | — | `{candidateIps:[string],pairingAddrs:[string],adbReady:bool}` |
-| `pairing.submit` | `{target:string,pairCode?:string}` | `{accepted,ok,adbReady,message,devicesCount}` |
-| `settings.get` | — | `{receiveDirectory,mitalkId,clipboardEnabled,dataDir}` |
-| `settings.set` | `{key,value}` | `{accepted:bool,reason?}`；支持 `receiveDirectory`/`downloadPath`、`mitalkId`、`clipboardEnabled` |
+| `settings.get` | — | `{deviceName,receiveDirectory,mitalkId,clipboardEnabled,dataDir}` |
+| `settings.set` | `{key,value}` | `{accepted:bool,reason?,deviceName?}`；支持 `deviceName`、`receiveDirectory`/`downloadPath`、`mitalkId`、`clipboardEnabled` |
 
-`Device` 字段：`id, name, type(phone/pad/pc), addr, online, adbReady, adbState(ready/unpaired), selected, sameAccount, interconnectEligible, connectionState(connected/offline), statusLabel, modelCode, modelName, marketName, capabilities{fileTransfer,clipboard,sharedDesktop:false,...}`。
+`Device` 字段：`id, name, type(phone/pad/pc), addr, online, selected, sameAccount, interconnectEligible, connectionState(connected/offline), statusLabel, modelCode, modelName, marketName, capabilities{fileTransfer,clipboard}`。
 
 ### 事件（通知）
 
 `account.statusChanged`、`device.listChanged`、`device.presence`、`service.presence`、`transfer.progress`、
-`clipboard.stateChanged`、`pairing.result`、`transport.restored`。
+`clipboard.stateChanged`、`settings.deviceNameChanged`、`transport.restored`。
 
 `transfer.progress` 字段：`operationId, deviceId, direction(send/receive), status(pending/waitingPeerConfirm/running/completed/failed/cancelled/rejected), progress, currentSize, totalSize, fileCount, fileName?, savePath?, error?`。
 
@@ -155,7 +153,6 @@ Windows 适配内容：
 - 路径：数据目录使用 `%LOCALAPPDATA%\hyperconnect-continuity`，接收目录 `%USERPROFILE%\Downloads\HyperConnect`
 - 文件落盘：`CreateHardLinkW` 实现原子不覆盖发布；跳过 POSIX `chmod`
 - 网络：mDNS / LAN 剪贴板同步在 Windows 上禁用 `reusePort` 并回退绑定；网卡枚举回退 `NetworkInterface.list`
-- ADB：自动查找 `adb.exe`（`%LOCALAPPDATA%\Android\Sdk\platform-tools`、PATH 等）
 - 当前 Windows/macOS/Linux 剪贴板后端均支持文本与图片（电脑→手机、PC↔PC：PNG/JPG/GIF/SVG 等）；手机→电脑图片/文件仍未实现；PC↔PC 图片优先按原始文件字节同步，接收端 Windows/macOS 会按目标平台写入剪贴板（SVG 在 Linux 走 wl-copy `image/svg+xml`，Windows 写临时文件 CF_HDROP + SVG 格式，macOS 写 `public.svg-image`）
 
 > 本 Linux 开发机无法实际编译/运行 Windows 产物，`windows/` runner 与 Windows 专用代码仅通过 `flutter analyze` 与 Linux 测试验证；首次在 Windows 上构建若遇到环境/API 报错，可发我编译输出继续修。
@@ -175,8 +172,9 @@ Windows 适配内容：
 #### 设备显示名称
 
 设备在手机「小米互传」/共享面板中显示的名称来自连接后的设备信息与能力广播：默认使用主机名
-（`/etc/hostname` 或系统 hostname），并作为 `Linux standalone` 平台设备上报（不再伪装为 `macOS standalone`，
-避免手机显示为「我的 MacBook」）。可在启动前通过环境变量指定显示名称：
+（`/etc/hostname` 或系统 hostname），并作为 `Linux standalone` 平台设备上报。
+可在界面底部点击「设备名称」修改（或用 RPC `settings.set {"key":"deviceName","value":"我的电脑"}`），
+名称会持久化到数据目录 `device-name.txt`，修改后自动重连并广播新名称；也可在首次启动前用环境变量覆盖：
 
 ```bash
 HYPERCONNECT_DEVICE_NAME="我的Linux电脑" ./run_ui.sh
@@ -189,7 +187,7 @@ HYPERCONNECT_DEVICE_NAME="我的Linux电脑" ./run_ui.sh
 ```
 
 它会优先启动 `build/linux/x64/release/bundle/hyperconnect_flutter`（兼容 debug 构建）。
-界面启动后会自动启动内嵌运行时并连接本地 RPC Socket。主界面精简为三块：**账号**（扫码登录 / 账号令牌登录 / 证书状态 / 退出登录）、**附近设备**（在线状态、点击选中、移除）、**跨设备剪贴板开关**；发送文件、无线 ADB 配对放在底部按钮弹窗中，诊断信息与事件日志收进右上角图标，操作结果通过底部 SnackBar 提示。
+界面启动后会自动启动内嵌运行时并连接本地 RPC Socket。主界面精简为三块：**账号**（扫码登录 / 账号令牌登录 / 证书状态 / 退出登录）、**附近设备**（在线状态、点击选中、移除）、**跨设备剪贴板开关**；底部提供「发送文件」「设备名称」弹窗，传输进行时显示发送/接收进度卡（手机发来的视频接收时显示接收进度、速率与总大小），诊断信息与事件日志收进右上角图标，操作结果通过底部 SnackBar 提示。
 
 > 本机（Bazzite）缺少 `clang`/`cmake`/`ninja`/GTK 开发包，构建是在临时 distrobox 容器 `hc-build` 中完成的。
 > 重新构建界面可执行：
@@ -206,14 +204,13 @@ flutter run -d linux          # 或 flutter build linux --release
 ```
 
 `lib/main.dart` 启动内嵌 `AppRuntime` 并通过本地 RPC 连接展示精简界面：账号卡片（扫码/令牌登录、证书状态）、设备卡片（选中/移除）、剪贴板开关；
-底部「发送文件」「无线 ADB 配对」弹窗执行对应操作，右上角「诊断信息」弹窗保留底层状态与最近事件。
+底部「发送文件」「设备名称」弹窗执行对应操作，传输时显示发送/接收进度条，右上角「诊断信息」弹窗保留底层状态与最近事件。
 桌面端剪贴板通过 `linux/runner/my_application.cc` 中的 GTK MethodChannel 实现（文本、图片 RGBA、文件 URI 列表读取与文本写入）。
 
 ### 3) 手机端准备
 
 - 手机与电脑处于同一局域网并登录同一小米账号，开启小米互传 / 跨设备剪贴板。
-- 投屏配对（仅 ADB）：开发者选项开启“USB 调试”“无线调试”，进入“无线调试 → 使用配对码配对设备”，
-  在应用/UI 的配对区域填入 `IP:端口` 与 6 位配对码（或直接填手机 IP 触发单播探测）。
+- 手机→PC 发送视频/文件：在手机相册或文件管理器中分享/使用「小米互传」选择本机设备，PC 会自动接收并保存到接收目录（默认 `~/Downloads/HyperConnect`），界面同步显示接收进度，完成后提示保存路径。
 
 ## 测试与验证
 
@@ -222,20 +219,20 @@ flutter analyze
 flutter test
 ```
 
-共 72 个测试，覆盖：
+共 64 个测试，覆盖：
 
 - `test/core_test.dart`：wire/TLV/crypto/DER/CSR 验签、私有文件 0600 原子写入
 - `test/account_test.dart`：passToken 登录、clientSign、加密 API 请求/响应、证书申请、会话缓存复用
 - `test/qr_login_test.dart`：扫码登录 start/长轮询/STS 换取 serviceToken、过期与取消、经 RPC 完成扫码登录并自动申请证书
-- `test/discovery_test.dart`：Advertisement、DNS 查询 QU 位、ADB/Lyra 发现、TTL 过期、缓存回退、发送探测
+- `test/discovery_test.dart`：Advertisement、DNS 查询 QU 位、Lyra 发现、TTL 过期、缓存回退、发送探测
 - `test/lyra_core_test.dart`：协商传输（分片重排/重传/ping）、KCP 回环（分片/重传/多消息）
 - `test/handshake_test.dart`：sync 请求结构、networking probe 设备/服务、完整 ECDH+证书+Finished 握手与会话密钥派生
 - `test/transfer_test.dart`：SDK 帧 hex 向量、bulk 加解密、流 offer/manifest、文件落盘安全/冲突、TCP 记录加解密
 - `test/clipboard_test.dart`：message_center 文本/公告、Offer 请求响应、去重/图片 PNG/文件 URI 解析
 - `test/clipboard_peer_test.dart`：两个 AppRuntime 实例之间通过 LAN 对等同步双向文本，以及 jpg / svg / gif 图片文件同步
-- `test/file_channel_test.dart`：通道控制帧、PortBinding 校验、通道凭证签名、FileReceiver 完整接收 manifest→stream→落盘流程
-- `test/pairing_devices_test.dart`：adb 输出解析、配对/连接流程（假 adb runner）、设备列表/状态细分/adbReady
-- `test/rpc_runtime_test.dart`：RPC 帧/权限/错误/事件广播、AppRuntime 方法与事件集成
+- `test/file_channel_test.dart`：通道控制帧、PortBinding 校验、通道凭证签名、FileReceiver 完整接收 manifest→stream→视频落盘流程（含 TCP 立即关闭时缓冲数据不丢失）、视频 MIME 识别
+- `test/devices_test.dart`：设备列表排序去重、选中、状态标签、能力字段与离线 presence
+- `test/rpc_runtime_test.dart`：RPC 帧/权限/错误/事件广播、AppRuntime 方法与事件集成、设备名称持久化、接收传输状态查询
 - `test/session_lifecycle_test.dart`：Lyra 会话认证超时与停止清理
 
 其他已人工实测：真实小米扫码取码接口、本机桌面 release 包启动、KDE Wayland 下经 Klipper D-Bus 的原生剪贴板读写（`clipboard.readLocal` / `clipboard.writeLocal`）。
@@ -245,10 +242,10 @@ C++ runner 仅按 Flutter Linux Embedding API 编写并人工核对签名）。�
 
 ## 已知限制（与参考实现对齐或范围外）
 
-- 仅实现 ADB 配对与 `adbReady` 状态，不实现 scrcpy 投屏/最近应用/画质切换。
+- 不包含投屏/屏幕镜像与 ADB 配对功能。
 - RPC 为自定义精简接口，不兼容原版 Electron 客户端协议。
 - 扫码登录协议为社区逆向的 `longPolling/loginUrl` 流程（未签名的 `sid=miconnect` 请求，实测取码接口可用）；若小米侧策略调整可能失效，仍保留 `userId/passToken` 手动同步作为备份方式。
-- 手机→电脑剪贴板仅处理内联文本（≤3072 字节）；文件/图片仅支持电脑→手机方向；超长文本被忽略。
+- 手机→电脑剪贴板仅处理内联文本（≤3072 字节）；手机→电脑文件/视频通过小米互传接收并保存到接收目录；超长文本被忽略。
 - 文件传输无断点续传；接收端取消未接入；发送端 60s 活动超时 / 600s 接受超时；接收端 60s 空闲超时。
 - Dart `RawDatagramSocket.multicastInterface` 当前未实现，多网卡环境下组播发送默认走系统路由（组播加入仍按网卡执行）；
   如遇多网卡发送问题需要改用 FFI `setsockopt` 或按网卡拆 socket。

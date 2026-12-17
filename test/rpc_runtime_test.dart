@@ -3,10 +3,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hyperconnect_flutter/src/clipboard/clipboard_backend.dart';
 import 'package:hyperconnect_flutter/src/core/http_client.dart';
-import 'package:hyperconnect_flutter/src/pairing/adb.dart';
 import 'package:hyperconnect_flutter/src/rpc/rpc_client.dart';
 import 'package:hyperconnect_flutter/src/rpc/rpc_server.dart';
 import 'package:hyperconnect_flutter/src/runtime.dart';
+
 import 'support/fakes.dart';
 
 void main() {
@@ -32,7 +32,9 @@ void main() {
       expect(mode, 0x180);
       final c1 = await RpcClient.connect(path);
       final c2 = await RpcClient.connect(path);
-      expect(await c1.call('echo', {'x': 1}), {'p': {'x': 1}});
+      expect(await c1.call('echo', {'x': 1}), {
+        'p': {'x': 1},
+      });
       await expectLater(
         c2.call('fail'),
         throwsA(isA<RpcRemoteError>().having((e) => e.code, 'code', -32602)),
@@ -65,11 +67,6 @@ void main() {
       receiveDir: receiveDir,
       socketPath: socketPath,
       http: MockHttpTransport([]),
-      adbService: AdbService(
-        runner: FakeAdbRunner(),
-        pollInterval: const Duration(milliseconds: 1),
-        pairWaitTimeout: const Duration(milliseconds: 30),
-      ),
       clipboardBackend: MemoryClipboardBackend(),
       mdnsBrowser: fakeMdnsBrowser(),
     );
@@ -96,21 +93,28 @@ void main() {
         client.call('account.sync', {'userId': '1', 'passToken': 't'}),
         throwsA(isA<RpcRemoteError>().having((e) => e.code, 'code', -32602)),
       );
-      final syncResult = await client.call('account.sync', {
-        'loggedIn': true,
-      }) as Map;
+      final syncResult =
+          await client.call('account.sync', {'loggedIn': true}) as Map;
       expect(syncResult['accepted'], isTrue);
       expect(syncResult['certsError'], isNotNull);
 
       expect(await client.call('device.list'), {'devices': []});
-      expect((await client.call('device.select', {'deviceId': 'nope'}))['accepted'], isFalse);
-      expect(await client.call('device.probe', {'ip': '192.168.1.9'}), {'accepted': true});
+      expect(
+        (await client.call('device.select', {'deviceId': 'nope'}))['accepted'],
+        isFalse,
+      );
+      expect(await client.call('device.probe', {'ip': '192.168.1.9'}), {
+        'accepted': true,
+      });
       await expectLater(
         client.call('device.probe', {'ip': 'not-ip'}),
         throwsA(isA<RpcRemoteError>().having((e) => e.code, 'code', -32602)),
       );
       await expectLater(
-        client.call('transfer.send', {'deviceId': 'missing', 'filePaths': ['/tmp/a']}),
+        client.call('transfer.send', {
+          'deviceId': 'missing',
+          'filePaths': ['/tmp/a'],
+        }),
         throwsA(isA<RpcRemoteError>().having((e) => e.code, 'code', -32000)),
       );
       await expectLater(
@@ -127,36 +131,89 @@ void main() {
       final clip = await client.call('clipboard.getState') as Map;
       expect(clip['enabled'], isTrue);
       expect(clip['backend'], 'memory');
-      final disabled = await client.call('clipboard.setEnabled', {'enabled': false}) as Map;
+      final disabled =
+          await client.call('clipboard.setEnabled', {'enabled': false}) as Map;
       expect(disabled['enabled'], isFalse);
       await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(events.any((e) => e['method'] == 'clipboard.stateChanged'), isTrue);
+      expect(
+        events.any((e) => e['method'] == 'clipboard.stateChanged'),
+        isTrue,
+      );
 
       final settings = await client.call('settings.get') as Map;
       expect(settings['receiveDirectory'], receiveDir);
+      expect(settings['deviceName'], runtime.deviceName);
+      expect(
+        (await client.call('settings.set', {
+          'key': 'deviceName',
+          'value': '   ',
+        }))['accepted'],
+        isFalse,
+      );
+      expect(
+        await client.call('settings.set', {
+          'key': 'deviceName',
+          'value': '我的电脑',
+        }),
+        {'accepted': true, 'deviceName': '我的电脑'},
+      );
+      expect(runtime.deviceName, '我的电脑');
+      expect(
+        (await client.call('system.getStatus') as Map)['deviceName'],
+        '我的电脑',
+      );
+      expect(File('$dataDir/device-name.txt').readAsStringSync(), '我的电脑');
+      final longName = '电' * 60;
+      final longResult = await client.call('settings.set', {
+        'key': 'deviceName',
+        'value': longName,
+      }) as Map;
+      expect(longResult['accepted'], isTrue);
+      expect((longResult['deviceName'] as String).runes.length, 48);
+
+      runtime.activeTransfer = {
+        'operationId': 'recv-1',
+        'deviceId': 'device-1',
+        'direction': 'receive',
+        'status': 'running',
+        'progress': 42,
+        'currentSize': 42,
+        'totalSize': 100,
+        'fileCount': 1,
+        'fileName': 'clip.mp4',
+        'savePath': receiveDir,
+      };
+      final activeStatus = await client.call('transfer.getStatus') as Map;
+      expect(activeStatus['running'], isTrue);
+      expect(activeStatus['direction'], 'receive');
+      expect(activeStatus['fileName'], 'clip.mp4');
+      expect(activeStatus['currentSize'], 42);
+      expect(activeStatus['totalSize'], 100);
+      runtime.activeTransfer = null;
       final newReceive = '${dir.path}/new-recv';
       expect(
-        await client.call('settings.set', {'key': 'receiveDirectory', 'value': newReceive}),
+        await client.call('settings.set', {
+          'key': 'receiveDirectory',
+          'value': newReceive,
+        }),
         {'accepted': true},
       );
       expect(Directory(newReceive).existsSync(), isTrue);
       expect(
-        (await client.call('settings.set', {'key': 'receiveDirectory', 'value': 'relative'}))['accepted'],
+        (await client.call('settings.set', {
+          'key': 'receiveDirectory',
+          'value': 'relative',
+        }))['accepted'],
         isFalse,
       );
       expect(
-        await client.call('settings.set', {'key': 'mitalkId', 'value': 'v1:4:pc_test'}),
+        await client.call('settings.set', {
+          'key': 'mitalkId',
+          'value': 'v1:4:pc_test',
+        }),
         {'accepted': true},
       );
       expect(runtime.sessionManager.mitalkId, 'v1:4:pc_test');
-
-      final hints = await client.call('pairing.getHints') as Map;
-      expect(hints['candidateIps'], isA<List>());
-      expect(hints['adbReady'], isFalse);
-      final submit = await client.call('pairing.submit', {'target': '', 'pairCode': ''}) as Map;
-      expect(submit['accepted'], isTrue);
-      expect(submit['adbReady'], isFalse);
-      expect(submit['message'], '已触发局域网重新扫描');
 
       await expectLater(
         client.call('does.not.exist'),

@@ -10,7 +10,8 @@ class WireInteger extends WireField {
   final int value;
   const WireInteger(super.id, this.value);
   @override
-  bool operator ==(Object other) => other is WireInteger && other.id == id && other.value == value;
+  bool operator ==(Object other) =>
+      other is WireInteger && other.id == id && other.value == value;
   @override
   int get hashCode => Object.hash(id, value);
 }
@@ -20,7 +21,10 @@ class WireBytes extends WireField {
   const WireBytes(super.id, this.value);
   @override
   bool operator ==(Object other) {
-    if (other is! WireBytes || other.id != id || other.value.length != value.length) return false;
+    if (other is! WireBytes ||
+        other.id != id ||
+        other.value.length != value.length)
+      return false;
     for (var i = 0; i < value.length; i++) {
       if (other.value[i] != value[i]) return false;
     }
@@ -105,7 +109,8 @@ List<WireField>? wireFieldsWithLimit(List<int> raw, int maximum) {
   return out;
 }
 
-List<WireField>? wireFields(List<int> input) => wireFieldsWithLimit(input, 131072);
+List<WireField>? wireFields(List<int> input) =>
+    wireFieldsWithLimit(input, 131072);
 
 Uint8List? wireBytesField(List<int> input, int id) {
   final fields = wireFields(input);

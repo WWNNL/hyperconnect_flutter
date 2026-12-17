@@ -1,6 +1,5 @@
 import 'dart:typed_data';
 
-
 const int kcpCmdPush = 81;
 const int kcpCmdAck = 82;
 const int kcpCmdWask = 83;
@@ -164,8 +163,10 @@ class Kcp {
         repeat = true;
         break;
       }
-      if (sn - seg.sn < 0) insertAt = i;
-      else break;
+      if (sn - seg.sn < 0)
+        insertAt = i;
+      else
+        break;
     }
     if (!repeat) {
       _rcvBuf.insert(insertAt, newSeg);

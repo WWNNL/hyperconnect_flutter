@@ -13,21 +13,41 @@ const String assistantPackage = 'com.aios.osbot';
 const String assistantA2a = 'assistantA2a';
 const String assistantFile = 'assistantFile';
 
+String normalizeDeviceName(String raw) {
+  final cleaned = String.fromCharCodes(
+    raw.runes.where((r) => r >= 0x20 && r != 0x7f),
+  ).trim();
+  if (cleaned.isEmpty) {
+    throw const FormatException('设备名称不能为空');
+  }
+  final limited = String.fromCharCodes(cleaned.runes.take(48)).trim();
+  if (limited.isEmpty) {
+    throw const FormatException('设备名称不能为空');
+  }
+  return limited;
+}
+
 String localDeviceName() {
   final override = Platform.environment['HYPERCONNECT_DEVICE_NAME']?.trim();
   if (override != null && override.isNotEmpty) {
-    return String.fromCharCodes(override.runes.take(48));
+    try {
+      return normalizeDeviceName(override);
+    } catch (_) {}
   }
   try {
     final raw = File('/etc/hostname').readAsStringSync().trim();
     if (raw.isNotEmpty) {
-      return String.fromCharCodes(raw.runes.take(48));
+      try {
+        return normalizeDeviceName(raw);
+      } catch (_) {}
     }
   } catch (_) {}
   try {
     final host = Platform.localHostname.trim();
     if (host.isNotEmpty) {
-      return String.fromCharCodes(host.runes.take(48));
+      try {
+        return normalizeDeviceName(host);
+      } catch (_) {}
     }
   } catch (_) {}
   return 'Linux PC';
@@ -37,7 +57,8 @@ bool validServiceIdentifier(String value) {
   final bytes = utf8.encode(value);
   if (value.isEmpty || bytes.length > 256) return false;
   for (final b in bytes) {
-    final ok = (b >= 48 && b <= 57) ||
+    final ok =
+        (b >= 48 && b <= 57) ||
         (b >= 65 && b <= 90) ||
         (b >= 97 && b <= 122) ||
         b == 0x2e ||
@@ -59,25 +80,41 @@ class NetService {
   final String package;
   final List<int> data;
 
-  const NetService({required this.name, required this.package, this.data = const []});
+  const NetService({
+    required this.name,
+    required this.package,
+    this.data = const [],
+  });
 
-  factory NetService.clipboard() =>
-      NetService(name: 'universalClipboard', package: 'com.milink.service', data: Uint8List.fromList([0]));
+  factory NetService.clipboard() => NetService(
+    name: 'universalClipboard',
+    package: 'com.milink.service',
+    data: Uint8List.fromList([0]),
+  );
 
   factory NetService.fileDiscovery() => NetService(
-        name: fileDiscoveryService,
-        package: pcPackage,
-        data: Uint8List.fromList([0, 0, 0, 0, 0, 0, 0, 1]),
-      );
+    name: fileDiscoveryService,
+    package: pcPackage,
+    data: Uint8List.fromList([0, 0, 0, 0, 0, 0, 0, 1]),
+  );
 
-  factory NetService.fileTransfer() =>
-      NetService(name: fileTransferService, package: pcPackage, data: Uint8List(0));
+  factory NetService.fileTransfer() => NetService(
+    name: fileTransferService,
+    package: pcPackage,
+    data: Uint8List(0),
+  );
 
-  factory NetService.assistantFile(String id) =>
-      NetService(name: assistantFile, package: assistantPackage, data: encodeMitalkTlv(id));
+  factory NetService.assistantFile(String id) => NetService(
+    name: assistantFile,
+    package: assistantPackage,
+    data: encodeMitalkTlv(id),
+  );
 
-  factory NetService.assistantA2a(String id) =>
-      NetService(name: assistantA2a, package: assistantPackage, data: encodeMitalkTlv(id));
+  factory NetService.assistantA2a(String id) => NetService(
+    name: assistantA2a,
+    package: assistantPackage,
+    data: encodeMitalkTlv(id),
+  );
 
   static List<NetService> localServicesWithMitalk(String? mitalkId) {
     final list = <NetService>[
@@ -86,7 +123,9 @@ class NetService {
       NetService.fileTransfer(),
     ];
     final trimmed = mitalkId?.trim();
-    if (trimmed != null && trimmed.isNotEmpty && utf8.encode(trimmed).length <= 128) {
+    if (trimmed != null &&
+        trimmed.isNotEmpty &&
+        utf8.encode(trimmed).length <= 128) {
       list.add(NetService.assistantFile(trimmed));
       list.add(NetService.assistantA2a(trimmed));
     }
@@ -120,10 +159,16 @@ class NetService {
       return null;
     }
     final data = wireBytesField(bytes, 3) ?? Uint8List(0);
-    if (!validServiceIdentifier(name) || !validServiceIdentifier(package) || data.length > 1024) {
+    if (!validServiceIdentifier(name) ||
+        !validServiceIdentifier(package) ||
+        data.length > 1024) {
       return null;
     }
-    return NetService(name: name, package: package, data: Uint8List.fromList(data));
+    return NetService(
+      name: name,
+      package: package,
+      data: Uint8List.fromList(data),
+    );
   }
 }
 
@@ -133,17 +178,24 @@ class Peer {
   final int deviceType;
   final List<NetService> services;
 
-  const Peer({required this.name, required this.id, required this.deviceType, required this.services});
+  const Peer({
+    required this.name,
+    required this.id,
+    required this.deviceType,
+    required this.services,
+  });
 
   bool get canShareFiles {
     bool hasFile(String name) => services.any(
-        (s) => s.name == name && (s.package == phonePackage || s.package == pcPackage));
+      (s) =>
+          s.name == name &&
+          (s.package == phonePackage || s.package == pcPackage),
+    );
     return hasFile(fileDiscoveryService) && hasFile(fileTransferService);
   }
 }
 
-bool _isControlChar(int rune) =>
-    rune < 0x20 || (rune >= 0x7f && rune <= 0x9f);
+bool _isControlChar(int rune) => rune < 0x20 || (rune >= 0x7f && rune <= 0x9f);
 
 Peer? parsePeer(List<int> rawPayload) {
   if (rawPayload.isEmpty || rawPayload[0] != 0) return null;
@@ -178,10 +230,12 @@ Peer? parsePeer(List<int> rawPayload) {
   } catch (_) {
     return null;
   }
-  if (utf8.encode(name).length > 256 || name.runes.any(_isControlChar)) return null;
+  if (utf8.encode(name).length > 256 || name.runes.any(_isControlChar))
+    return null;
   if (id.length < 8 || id.length > 128 || id.length.isOdd) return null;
   for (final c in id.codeUnits) {
-    final hex = (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
+    final hex =
+        (c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102);
     if (!hex) return null;
   }
   final fields = wireFields(device);

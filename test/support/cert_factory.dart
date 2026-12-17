@@ -17,7 +17,11 @@ String _utcTime(DateTime time, {bool generalized = false}) {
 
 Uint8List _name(String cn) {
   final attr = derSequence([
-    0x06, 0x03, 0x55, 0x04, 0x03,
+    0x06,
+    0x03,
+    0x55,
+    0x04,
+    0x03,
     ...derUtf8String(cn),
   ]);
   return derSequence(derSet(attr));
@@ -45,11 +49,7 @@ Uint8List buildCertificateDer({
     ...p256SpkiDer(encodePublicPoint(subjectKey)),
   ]);
   final sig = derEcdsaSignature(ecdsaSign(issuerKey, tbs));
-  return derSequence([
-    ...tbs,
-    ...oidEcdsaWithSha256Der,
-    ...derBitString(sig),
-  ]);
+  return derSequence([...tbs, ...oidEcdsaWithSha256Der, ...derBitString(sig)]);
 }
 
 class TestCa {

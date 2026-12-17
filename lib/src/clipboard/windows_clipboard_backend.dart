@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:image/image.dart' as img;
+
 import 'dart:io';
 
 import 'clipboard_backend.dart';
@@ -41,29 +42,41 @@ class WindowsClipboardBackend implements ClipboardBackend {
   final DynamicLibrary _user32 = DynamicLibrary.open('user32.dll');
   final DynamicLibrary _kernel32 = DynamicLibrary.open('kernel32.dll');
 
-  late final _OpenClipboardDart _openClipboard =
-      _user32.lookupFunction<_OpenClipboardNative, _OpenClipboardDart>('OpenClipboard');
-  late final _CloseClipboardDart _closeClipboard =
-      _user32.lookupFunction<_CloseClipboardNative, _CloseClipboardDart>('CloseClipboard');
-  late final _EmptyClipboardDart _emptyClipboard =
-      _user32.lookupFunction<_EmptyClipboardNative, _EmptyClipboardDart>('EmptyClipboard');
-  late final _GetClipboardDataDart _getClipboardData =
-      _user32.lookupFunction<_GetClipboardDataNative, _GetClipboardDataDart>('GetClipboardData');
-  late final _SetClipboardDataDart _setClipboardData =
-      _user32.lookupFunction<_SetClipboardDataNative, _SetClipboardDataDart>('SetClipboardData');
-  late final _GlobalLockDart _globalLock =
-      _kernel32.lookupFunction<_GlobalLockNative, _GlobalLockDart>('GlobalLock');
-  late final _GlobalUnlockDart _globalUnlock =
-      _kernel32.lookupFunction<_GlobalUnlockNative, _GlobalUnlockDart>('GlobalUnlock');
-  late final _GlobalAllocDart _globalAlloc =
-      _kernel32.lookupFunction<_GlobalAllocNative, _GlobalAllocDart>('GlobalAlloc');
-  late final _GlobalFreeDart _globalFree =
-      _kernel32.lookupFunction<_GlobalFreeNative, _GlobalFreeDart>('GlobalFree');
-  late final _GlobalSizeDart _globalSize =
-      _kernel32.lookupFunction<_GlobalSizeNative, _GlobalSizeDart>('GlobalSize');
-  late final _RegisterClipboardFormatDart _registerClipboardFormat =
-      _user32.lookupFunction<_RegisterClipboardFormatNative, _RegisterClipboardFormatDart>(
-          'RegisterClipboardFormatW');
+  late final _OpenClipboardDart _openClipboard = _user32
+      .lookupFunction<_OpenClipboardNative, _OpenClipboardDart>(
+        'OpenClipboard',
+      );
+  late final _CloseClipboardDart _closeClipboard = _user32
+      .lookupFunction<_CloseClipboardNative, _CloseClipboardDart>(
+        'CloseClipboard',
+      );
+  late final _EmptyClipboardDart _emptyClipboard = _user32
+      .lookupFunction<_EmptyClipboardNative, _EmptyClipboardDart>(
+        'EmptyClipboard',
+      );
+  late final _GetClipboardDataDart _getClipboardData = _user32
+      .lookupFunction<_GetClipboardDataNative, _GetClipboardDataDart>(
+        'GetClipboardData',
+      );
+  late final _SetClipboardDataDart _setClipboardData = _user32
+      .lookupFunction<_SetClipboardDataNative, _SetClipboardDataDart>(
+        'SetClipboardData',
+      );
+  late final _GlobalLockDart _globalLock = _kernel32
+      .lookupFunction<_GlobalLockNative, _GlobalLockDart>('GlobalLock');
+  late final _GlobalUnlockDart _globalUnlock = _kernel32
+      .lookupFunction<_GlobalUnlockNative, _GlobalUnlockDart>('GlobalUnlock');
+  late final _GlobalAllocDart _globalAlloc = _kernel32
+      .lookupFunction<_GlobalAllocNative, _GlobalAllocDart>('GlobalAlloc');
+  late final _GlobalFreeDart _globalFree = _kernel32
+      .lookupFunction<_GlobalFreeNative, _GlobalFreeDart>('GlobalFree');
+  late final _GlobalSizeDart _globalSize = _kernel32
+      .lookupFunction<_GlobalSizeNative, _GlobalSizeDart>('GlobalSize');
+  late final _RegisterClipboardFormatDart _registerClipboardFormat = _user32
+      .lookupFunction<
+        _RegisterClipboardFormatNative,
+        _RegisterClipboardFormatDart
+      >('RegisterClipboardFormatW');
   int? _pngFormatId;
   int? _svgFormatId;
 
@@ -198,7 +211,10 @@ class WindowsClipboardBackend implements ClipboardBackend {
       final pngHandle = _getClipboardData(_getFormatId('PNG', png: true));
       if (pngHandle != nullptr) {
         final bytes = _readGlobalBytes(pngHandle);
-        if (bytes != null && bytes.length > 8 && bytes[0] == 0x89 && bytes[1] == 0x50) {
+        if (bytes != null &&
+            bytes.length > 8 &&
+            bytes[0] == 0x89 &&
+            bytes[1] == 0x50) {
           return ClipboardReadResult(imagePng: bytes);
         }
       }
@@ -268,7 +284,8 @@ class WindowsClipboardBackend implements ClipboardBackend {
     } else {
       // Vector formats (SVG): publish as a temporary file + registered format.
       final dir = Directory.systemTemp;
-      tempPath = '${dir.path}${Platform.pathSeparator}hc-clip-${DateTime.now().microsecondsSinceEpoch}.svg';
+      tempPath =
+          '${dir.path}${Platform.pathSeparator}hc-clip-${DateTime.now().microsecondsSinceEpoch}.svg';
       await File(tempPath).writeAsBytes(bytes);
       formats[_cfDropFiles] = _buildDropFiles(tempPath);
       formats[_getFormatId('image/svg+xml', png: false)] = bytes;
