@@ -171,18 +171,14 @@ function isNil(x) {
   } catch (e) {}
   return false;
 }
-function call0(o, name) {
-  var v = o[name];
-  return typeof v === 'function' ? v.call(o) : v;
-}
 try {
   var pb = \$.NSPasteboard.generalPasteboard;
+  pb.clearContents;
   var wrote = false;
   var tiffPath = '$tiff';
   if (tiffPath.length > 0) {
     var tiffData = \$.NSData.dataWithContentsOfFile(tiffPath);
     if (!isNil(tiffData)) {
-      call0(pb, 'clearContents');
       pb.setDataForType(tiffData, 'public.tiff');
       wrote = true;
     }
@@ -191,7 +187,6 @@ try {
   if (pngPath.length > 0) {
     var pngData = \$.NSData.dataWithContentsOfFile(pngPath);
     if (!isNil(pngData)) {
-      if (!wrote) call0(pb, 'clearContents');
       pb.setDataForType(pngData, 'public.png');
       wrote = true;
     }
@@ -200,7 +195,6 @@ try {
   if (svgPath.length > 0) {
     var svgData = \$.NSData.dataWithContentsOfFile(svgPath);
     if (!isNil(svgData)) {
-      if (!wrote) call0(pb, 'clearContents');
       pb.setDataForType(svgData, 'public.svg-image');
       wrote = true;
     }
