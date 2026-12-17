@@ -474,14 +474,12 @@ class FileReceiver {
   List<bool> _saved = [];
   int? _savedPending;
   ReceiveManifestInfo? _manifestPending;
+  bool _loggedTcpData = false;
+  int _nextProgressLog = 64 * 1024 * 1024;
   (int, int)? _progressPending;
   Uint8List? _completion;
   final List<Uint8List> _tcpChunks = [];
   Uint8List _tcpLeftover = Uint8List(0);
-  int _tcpBuffered = 0;
-  bool _tcpPaused = false;
-  static const int _tcpHighWater = 512 * 1024;
-  static const int _tcpLowWater = 128 * 1024;
   ClipboardOffer? _clipboard;
   final List<_ClipboardSend> _sends = [];
   int _sent = 0;
@@ -527,6 +525,9 @@ class FileReceiver {
       datagram: datagram,
     );
     r._listenerPort = port;
+    stderr.writeln(
+      '[hyperconnect] file receiver listening on $port for ${peer.address}',
+    );
     r._acceptSub = listener.listen((socket) {
       if (r._done ||
           socket.remoteAddress.address != r.peerIp ||
@@ -537,16 +538,11 @@ class FileReceiver {
         return;
       }
       r._stream = socket;
+      stderr.writeln('[hyperconnect] file receiver TCP connected (port=$port)');
       r._streamSub = socket.listen(
         (data) {
           r._lastActivity = DateTime.now();
-          final chunk = Uint8List.fromList(data);
-          r._tcpChunks.add(chunk);
-          r._tcpBuffered += chunk.length;
-          if (!r._tcpPaused && r._tcpBuffered >= _tcpHighWater) {
-            r._tcpPaused = true;
-            r._streamSub?.pause();
-          }
+          r._tcpChunks.add(Uint8List.fromList(data));
         },
         onDone: () {
           r._tcpEof = true;
@@ -798,6 +794,9 @@ class FileReceiver {
             final firstName = manifest.files.isEmpty
                 ? ''
                 : manifest.files.first.name;
+            stderr.writeln(
+              '[hyperconnect] incoming manifest: ${manifest.files.length} file(s), $totalSize bytes',
+            );
             _manifestPending = ReceiveManifestInfo(
               firstName: firstName,
               fileCount: manifest.files.length,
@@ -884,34 +883,26 @@ class FileReceiver {
     // Unrecognized frames are ignored in share mode.
   }
 
-  void _maybeResumeTcp() {
-    if (_tcpPaused && _tcpBuffered <= _tcpLowWater) {
-      _tcpPaused = false;
-      _streamSub?.resume();
-    }
-  }
-
   Future<void> _receivePending() async {
-    if (_tcpLeftover.isEmpty && _tcpChunks.isEmpty) {
-      _maybeResumeTcp();
-      return;
-    }
+    if (_tcpLeftover.isEmpty && _tcpChunks.isEmpty) return;
     final dataKey = _dataKey;
     if (dataKey == null) {
       throw const FormatException('File data arrived before key negotiation');
     }
     final merged = BytesBuilder(copy: false);
-    var snapshotLength = _tcpLeftover.length;
     merged.add(_tcpLeftover);
     for (final chunk in _tcpChunks) {
       merged.add(chunk);
-      snapshotLength += chunk.length;
     }
     _tcpChunks.clear();
     _tcpLeftover = Uint8List(0);
-    _tcpBuffered -= snapshotLength;
-    if (_tcpBuffered < 0) _tcpBuffered = 0;
     final bytes = merged.takeBytes();
+    if (!_loggedTcpData) {
+      _loggedTcpData = true;
+      stderr.writeln(
+        '[hyperconnect] incoming TCP data buffered=${bytes.length} bytes',
+      );
+    }
     var consumed = 0;
     try {
       while (bytes.length - consumed >= 10) {
@@ -932,6 +923,12 @@ class FileReceiver {
         );
         final total = _expected?.fold<int>(0, (a, e) => a + e.size) ?? 0;
         _progressPending = (received, total);
+        if (received >= _nextProgressLog) {
+          stderr.writeln(
+            '[hyperconnect] incoming progress: $received / $total bytes',
+          );
+          _nextProgressLog = received + 64 * 1024 * 1024;
+        }
         consumed += size;
       }
     } catch (_) {
@@ -942,10 +939,9 @@ class FileReceiver {
         _tcpLeftover = Uint8List.fromList(
           Uint8List.sublistView(bytes, consumed),
         );
-        _tcpBuffered += _tcpLeftover.length;
       }
     }
-    _maybeResumeTcp();
+    _lastActivity = DateTime.now();
     if (_tcpLeftover.length > fileStreamMaxRecord + 10) {
       throw const FormatException('Oversized pending file data');
     }

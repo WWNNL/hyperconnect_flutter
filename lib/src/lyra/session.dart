@@ -368,10 +368,16 @@ class LyraSession {
           if (op != null) {
             _incomingOpId = null;
             onEvent(SessionIncomingCompleted(op, saved));
+            stderr.writeln(
+              '[hyperconnect] incoming file completed: $saved file(s)',
+            );
           }
         }
       } catch (e) {
         final completed = probe.completed();
+        stderr.writeln(
+          '[hyperconnect] incoming file probe failed (completed=$completed): $e',
+        );
         _portProbe = null;
         _filePortBinding = null;
         _fileService = null;
