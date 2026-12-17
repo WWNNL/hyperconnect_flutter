@@ -333,4 +333,23 @@ void main() {
     expect(shareMimeForName('clip.webm'), 'video/webm');
     expect(shareMimeForName('clip.avi'), 'video/x-msvideo');
   });
+
+  test('share stream result frame marks saved stream', () {
+    final packet = streamResult(9);
+    final outer = tlvFrame(packet);
+    expect((outer.kind, outer.tag), (0x100, 1));
+    final outerFields = tlvNodes(outer.value)!;
+    expect(outerFields.length, 1);
+    expect((outerFields[0].kind, outerFields[0].tag), (5, 0));
+    final inner = tlvFrame(outerFields[0].value);
+    expect((inner.kind, inner.tag), (0x100, 5));
+    final fields = tlvNodes(inner.value)!;
+    expect(fields.length, 2);
+    expect(fields[0].kind, 3);
+    expect(fields[0].tag, 1);
+    expect(fields[0].value, u32be(9));
+    expect(fields[1].kind, 3);
+    expect(fields[1].tag, 2);
+    expect(fields[1].value, u32be(1));
+  });
 }

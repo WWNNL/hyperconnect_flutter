@@ -219,7 +219,7 @@ flutter analyze
 flutter test
 ```
 
-共 65 个测试，覆盖：
+共 66 个测试，覆盖：
 
 - `test/core_test.dart`：wire/TLV/crypto/DER/CSR 验签、私有文件 0600 原子写入
 - `test/account_test.dart`：passToken 登录、clientSign、加密 API 请求/响应、证书申请、会话缓存复用

@@ -871,6 +871,9 @@ class FileReceiver {
               );
               final total = expectedList.fold<int>(0, (a, e) => a + e.size);
               _progressPending = (received, total);
+              stderr.writeln(
+                '[hyperconnect] incoming stream offer id=${offerStream.id} name=${offerStream.name} size=${offerStream.length}',
+              );
               final begin = streamBegin(offerStream.id);
               reliable.send(sealBulk(transferKey, begin));
               reliable.flush();
@@ -916,6 +919,14 @@ class FileReceiver {
         final r = _receivers[idx];
         if (await r.receiver.push(chunk)) {
           _saved[r.index] = true;
+          final reliable = _reliable;
+          if (reliable != null) {
+            reliable.send(sealBulk(transferKey, streamResult(r.id)));
+            reliable.flush();
+          }
+          stderr.writeln(
+            '[hyperconnect] incoming stream ${r.id} saved (${_saved.where((x) => x).length}/${_saved.length})',
+          );
         }
         final received = _receivers.fold<int>(
           0,
