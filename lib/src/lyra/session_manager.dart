@@ -52,6 +52,8 @@ class SessionManager {
   Timer? _timer;
   String? _mitalkId;
   String deviceName;
+  final Map<String, ({int bytes, DateTime time, double speed})> _incomingSpeed =
+      {};
   final Map<String, ({String fileName, int fileCount, int totalSize})>
   _incomingMeta = {};
 
@@ -431,6 +433,11 @@ class SessionManager {
           fileCount: fileCount,
           totalSize: totalSize,
         );
+        _incomingSpeed[operationId] = (
+          bytes: 0,
+          time: DateTime.now(),
+          speed: 0,
+        );
         final deviceId = registry.entryAt(addr)?.id ?? addr.toString();
         _emitTransfer(
           TransferUpdate(
@@ -444,6 +451,7 @@ class SessionManager {
             fileName: fileName,
             fileCount: fileCount,
             savePath: receiveDir,
+            speed: 0,
           ),
         );
       case SessionIncomingProgress(
@@ -452,6 +460,23 @@ class SessionManager {
         :final total,
       ):
         final meta = _incomingMeta[operationId];
+        final now = DateTime.now();
+        final state =
+            _incomingSpeed[operationId] ?? (bytes: 0, time: now, speed: 0.0);
+        final elapsedMs = now.difference(state.time).inMilliseconds;
+        if (received < total && elapsedMs < 100) {
+          return;
+        }
+        var speed = state.speed;
+        if (elapsedMs > 0 && received >= state.bytes) {
+          final instant = (received - state.bytes) * 1000 / elapsedMs;
+          speed = speed == 0 ? instant : speed * 0.5 + instant * 0.5;
+        }
+        _incomingSpeed[operationId] = (
+          bytes: received,
+          time: now,
+          speed: speed,
+        );
         final deviceId = registry.entryAt(addr)?.id ?? addr.toString();
         final pct = total == 0
             ? 100
@@ -468,10 +493,12 @@ class SessionManager {
             fileName: meta?.fileName,
             fileCount: meta?.fileCount ?? 1,
             savePath: receiveDir,
+            speed: speed,
           ),
         );
       case SessionIncomingCompleted(:final operationId, :final files):
         final meta = _incomingMeta.remove(operationId);
+        final speedState = _incomingSpeed.remove(operationId);
         final deviceId = registry.entryAt(addr)?.id ?? addr.toString();
         final totalSize = (meta?.totalSize ?? 1) < 1
             ? 1
@@ -490,10 +517,12 @@ class SessionManager {
                 ? files
                 : (meta?.fileCount ?? files),
             savePath: receiveDir,
+            speed: speedState?.speed,
           ),
         );
       case SessionIncomingFailed(:final operationId, :final error):
         final meta = _incomingMeta.remove(operationId);
+        _incomingSpeed.remove(operationId);
         final deviceId = registry.entryAt(addr)?.id ?? addr.toString();
         _emitTransfer(
           TransferUpdate(

@@ -856,11 +856,22 @@ class _RuntimePageState extends State<RuntimePage> {
     return '${(mb / 1024).toStringAsFixed(2)} GB';
   }
 
+  String _formatSpeed(num bytesPerSecond) {
+    if (bytesPerSecond <= 0) return '';
+    if (bytesPerSecond < 1024) return '${bytesPerSecond.round()} B/s';
+    final kb = bytesPerSecond / 1024;
+    if (kb < 1024) return '${kb.toStringAsFixed(1)} KB/s';
+    final mb = kb / 1024;
+    if (mb < 1024) return '${mb.toStringAsFixed(1)} MB/s';
+    return '${(mb / 1024).toStringAsFixed(2)} GB/s';
+  }
+
   Widget _buildTransferCard() {
     final cs = Theme.of(context).colorScheme;
     final transfer = _transfer!;
     final isReceive = transfer['direction'] == 'receive';
     final status = '${transfer['status'] ?? 'running'}';
+    final speed = (transfer['speed'] as num?)?.toDouble() ?? 0;
     final currentSize = (transfer['currentSize'] as num?)?.toDouble() ?? 0;
     final totalSize = (transfer['totalSize'] as num?)?.toDouble() ?? 0;
     final fallbackProgress =
@@ -880,6 +891,7 @@ class _RuntimePageState extends State<RuntimePage> {
         ? '${_formatBytes(currentSize)} / ${_formatBytes(totalSize)}'
         : (currentSize > 0 ? _formatBytes(currentSize) : '');
     final countText = fileCount > 1 ? ' · $fileCount 个文件' : '';
+    final speedText = speed > 0 ? ' · ${_formatSpeed(speed)}' : '';
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -907,7 +919,7 @@ class _RuntimePageState extends State<RuntimePage> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      '$statusText · ${(progress * 100).round()}%$countText'
+                      '$statusText · ${(progress * 100).round()}%$speedText$countText'
                       '${sizeText.isEmpty ? '' : ' · $sizeText'}',
                       style: TextStyle(
                         fontSize: 12,

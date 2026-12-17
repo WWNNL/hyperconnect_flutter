@@ -182,6 +182,7 @@ void main() {
         'fileCount': 1,
         'fileName': 'clip.mp4',
         'savePath': receiveDir,
+        'speed': 24.5,
       };
       final activeStatus = await client.call('transfer.getStatus') as Map;
       expect(activeStatus['running'], isTrue);
@@ -189,6 +190,7 @@ void main() {
       expect(activeStatus['fileName'], 'clip.mp4');
       expect(activeStatus['currentSize'], 42);
       expect(activeStatus['totalSize'], 100);
+      expect(activeStatus['speed'], 24.5);
       runtime.activeTransfer = null;
       final newReceive = '${dir.path}/new-recv';
       expect(

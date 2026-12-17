@@ -385,7 +385,6 @@ class ShareSender {
     final tcp = _tcp;
     final dataKey = _dataKey;
     if (tcp != null && dataKey != null) {
-      var wrote = false;
       for (var i = 0; i < 32; i++) {
         if (_pending == null) {
           final stream = _streams
@@ -413,17 +412,16 @@ class ShareSender {
           throw const FormatException('TCP data socket closed during write');
         }
         _pending = null;
-        wrote = true;
         activity = _now();
-        final totalSent = _streams.fold<int>(0, (a, s) => a + s.offset);
-        request.status('sending', totalSent);
-      }
-      if (wrote) {
         try {
+          // Flush each chunk so backpressure tracks the phone and progress
+          // stays close to what the receiver has actually accepted.
           await tcp.flush();
         } catch (_) {
           throw const FormatException('TCP data socket closed during write');
         }
+        final totalSent = _streams.fold<int>(0, (a, s) => a + s.offset);
+        request.status('sending', totalSent);
       }
     }
     if (accepted &&

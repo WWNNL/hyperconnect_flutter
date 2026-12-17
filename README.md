@@ -89,7 +89,7 @@ hyperconnect_flutter/
 `account.statusChanged`、`device.listChanged`、`device.presence`、`service.presence`、`transfer.progress`、
 `clipboard.stateChanged`、`settings.deviceNameChanged`、`transport.restored`。
 
-`transfer.progress` 字段：`operationId, deviceId, direction(send/receive), status(pending/waitingPeerConfirm/running/completed/failed/cancelled/rejected), progress, currentSize, totalSize, fileCount, fileName?, savePath?, error?`。
+`transfer.progress` 字段：`operationId, deviceId, direction(send/receive), status(pending/waitingPeerConfirm/running/completed/failed/cancelled/rejected), progress, currentSize, totalSize, fileCount, fileName?, savePath?, error?, speed?`（`speed` 为字节/秒，界面显示实时速度；接收进度约 100ms 节流上报，发送进度在手机确认完成前最高显示 99%）。
 
 ## 使用方式
 
