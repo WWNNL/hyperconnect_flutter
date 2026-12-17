@@ -26,13 +26,16 @@ String defaultDataDir() {
         p.join(homeDir(), 'AppData', 'Local');
     return p.join(base, 'hyperconnect-continuity');
   }
+  if (Platform.isMacOS) {
+    return p.join(homeDir(), 'Library', 'Application Support', 'hyperconnect-continuity');
+  }
   final xdg = envOrNull('XDG_DATA_HOME');
   final base = xdg ?? p.join(homeDir(), '.local', 'share');
   return p.join(base, 'hyperconnect-continuity');
 }
 
 String defaultDownloadDir() {
-  if (Platform.isWindows) {
+  if (Platform.isWindows || Platform.isMacOS) {
     final base = envOrNull('XDG_DOWNLOAD_DIR') ?? p.join(homeDir(), 'Downloads');
     if (p.basename(base) == 'HyperConnect') return base;
     return p.join(base, 'HyperConnect');

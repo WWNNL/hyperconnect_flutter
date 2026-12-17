@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:path/path.dart' as p;
+
 import '../core/address.dart';
 
 class AdbDeviceStatus {
@@ -163,7 +165,11 @@ String? resolveAdbPath() {
     }
     return null;
   }
-  for (final path in const ['/usr/bin/adb', '/usr/local/bin/adb']) {
+  final macCandidates = <String>[
+    if (Platform.isMacOS)
+      p.join(Platform.environment['HOME'] ?? '', 'Library', 'Android', 'sdk', 'platform-tools', 'adb'),
+  ];
+  for (final path in [...macCandidates, '/usr/bin/adb', '/usr/local/bin/adb']) {
     if (File(path).existsSync()) return path;
   }
   final pathEnv = Platform.environment['PATH'] ?? '';

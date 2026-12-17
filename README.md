@@ -117,7 +117,20 @@ dart run bin/hyperconnect_daemon.dart \
 
 无头模式剪贴板默认尝试 `wl-clipboard`（`wl-paste`/`wl-copy`）或 `xclip`；不可用或加 `--no-clipboard` 可禁用。
 
-### 2) Flutter Windows 桌面 App
+### 2) Flutter macOS 桌面 App
+
+项目已生成 `macos/` 平台 runner（已关闭 App Sandbox 并开启网络客户端/服务端权限，剪贴板使用系统 `pbpaste`/`pbcopy` 文本后端）。
+只能在 macOS 主机上构建（需 Xcode Command Line Tools），或通过 GitHub Actions 的 `macos-latest` runner 构建：
+
+```bash
+flutter pub get
+flutter build macos --release
+```
+
+产物：`build/macos/Build/Products/Release/hyperconnect_flutter.app`。
+GitHub Actions 工作流 `.github/workflows/desktop-build.yml` 会在推送 `main` 或手动触发时同时构建 **Linux / Windows / macOS** 三个平台的 release 包并在 Actions 页面提供下载。
+
+### 3) Flutter Windows 桌面 App
 
 项目已生成 `windows/` 平台 runner 并做了跨平台适配，但 **Flutter 官方不支持从 Linux 交叉编译 Windows 桌面程序**：
 需要在 Windows 10/11 上安装 Flutter SDK 与 Visual Studio 2022（勾选「使用 C++ 的桌面开发」/ CMake），

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:hyperconnect_flutter/src/clipboard/clipboard_backend.dart';
+import 'package:hyperconnect_flutter/src/clipboard/macos_clipboard_backend.dart';
 import 'package:hyperconnect_flutter/src/clipboard/windows_clipboard_backend.dart';
 import 'package:hyperconnect_flutter/src/core/paths.dart';
 import 'package:hyperconnect_flutter/src/runtime.dart';
@@ -59,9 +60,11 @@ Future<void> main(List<String> args) async {
     dataDir: dataDir,
     receiveDir: receiveDir,
     socketPath: socketPath,
-    clipboardBackend: Platform.isWindows
-        ? WindowsClipboardBackend()
-        : ProcessClipboardBackend(),
+    clipboardBackend: Platform.isMacOS
+        ? MacClipboardBackend()
+        : Platform.isWindows
+            ? WindowsClipboardBackend()
+            : ProcessClipboardBackend(),
     clipboardEnabled: clipboardEnabled,
     initialMitalkId: mitalkId,
   );

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import 'src/clipboard/gtk_clipboard_backend.dart';
+import 'src/clipboard/macos_clipboard_backend.dart';
 import 'src/clipboard/windows_clipboard_backend.dart';
 import 'src/runtime.dart';
 import 'src/rpc/rpc_client.dart';
@@ -14,8 +15,11 @@ import 'src/rpc/rpc_client.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final runtime = AppRuntime(
-    clipboardBackend:
-        Platform.isWindows ? WindowsClipboardBackend() : GtkClipboardBackend(),
+    clipboardBackend: Platform.isMacOS
+        ? MacClipboardBackend()
+        : Platform.isWindows
+            ? WindowsClipboardBackend()
+            : GtkClipboardBackend(),
   );
   await runtime.start();
   runApp(HyperConnectApp(runtime: runtime));

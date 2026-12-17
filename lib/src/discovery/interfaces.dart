@@ -88,7 +88,7 @@ Future<List<LanInterface>> listUsableIpv4Interfaces() async {
     }
   } catch (_) {}
 
-  final viaFfi = _interfacesViaFfi();
+  final viaFfi = Platform.isLinux ? _interfacesViaFfi() : null;
   if (viaFfi != null) {
     final out = <LanInterface>[];
     for (final entry in viaFfi) {
@@ -213,7 +213,7 @@ List<_IfAddrNet>? _interfacesWithMasks() {
 /// Finds the local IPv4 address whose subnet includes [target] (best effort).
 Future<InternetAddress> resolveLocalIpForTarget(InternetAddress target) async {
   if (target.isLoopback) return target;
-  final list = _interfacesWithMasks();
+  final list = Platform.isLinux ? _interfacesWithMasks() : null;
   if (list != null && target.type == InternetAddressType.IPv4) {
     final t = target.rawAddress;
     for (final entry in list) {
