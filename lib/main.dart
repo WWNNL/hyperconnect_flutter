@@ -1064,24 +1064,83 @@ class _SendFilesDialogState extends State<SendFilesDialog> {
   bool _dragging = false;
   String? _error;
 
+  String? _normalizeDropPath(String raw) {
+    var value = raw.trim();
+    if (value.isEmpty || value.startsWith('#')) return null;
+    if (value == 'copy' || value == 'cut') return null;
+    if (value.length >= 2 && value.startsWith('"') && value.endsWith('"')) {
+      value = value.substring(1, value.length - 1).trim();
+    }
+    if (value.isEmpty) return null;
+    if (value.startsWith('file://')) {
+      try {
+        final uri = Uri.parse(value);
+        if (uri.host.isEmpty || uri.host == 'localhost') {
+          return Uri.decodeComponent(uri.path);
+        }
+        return uri.toFilePath();
+      } catch (_) {
+        return null;
+      }
+    }
+    if (value.startsWith('/') || RegExp(r'^[A-Za-z]:[\\/]').hasMatch(value)) {
+      return value;
+    }
+    return null;
+  }
+
+  void _handleDrop(DropDoneDetails detail) {
+    final candidates = <String>[];
+    for (final item in detail.files) {
+      final normalized = _normalizeDropPath(item.path);
+      if (normalized != null) candidates.add(normalized);
+    }
+    final raw = detail.rawText;
+    if (raw != null && raw.isNotEmpty) {
+      for (final line in const LineSplitter().convert(raw)) {
+        final normalized = _normalizeDropPath(line);
+        if (normalized != null && !candidates.contains(normalized)) {
+          candidates.add(normalized);
+        }
+      }
+    }
+    stderr.writeln(
+      '[hyperconnect] drop candidates: ${detail.files.map((f) => f.path).toList()} raw=${raw ?? ''}',
+    );
+    _addPaths(candidates);
+  }
+
   void _addPaths(Iterable<String> paths) {
     final added = <String>[];
-    for (final path in paths) {
-      if (path.isEmpty || _paths.contains(path)) continue;
+    var sawDirectory = false;
+    var sawInvalid = false;
+    for (final raw in paths) {
+      final path = _normalizeDropPath(raw);
+      if (path == null || _paths.contains(path)) continue;
       try {
-        if (!FileSystemEntity.isFileSync(path)) continue;
+        final type = FileSystemEntity.typeSync(path, followLinks: true);
+        if (type == FileSystemEntityType.file) {
+          _paths.add(path);
+          added.add(path);
+        } else if (type == FileSystemEntityType.directory) {
+          sawDirectory = true;
+        } else {
+          sawInvalid = true;
+        }
       } catch (_) {
-        continue;
+        sawInvalid = true;
       }
-      _paths.add(path);
-      added.add(path);
     }
     if (!mounted) return;
     setState(() {
-      if (added.isEmpty) {
-        _error = '请选择或拖入文件（文件夹暂不支持）';
-      } else {
+      if (added.isNotEmpty) {
         _error = null;
+      } else if (sawDirectory) {
+        _error = '暂不支持发送文件夹，请拖入或选择文件';
+      } else if (sawInvalid || paths.isNotEmpty) {
+        _error = '无法识别拖入的内容，请点击方框选择文件';
+      } else {
+        _error = '未识别到文件，请点击方框选择';
       }
     });
   }
@@ -1143,7 +1202,7 @@ class _SendFilesDialogState extends State<SendFilesDialog> {
       onDragDone: (detail) {
         if (!mounted) return;
         setState(() => _dragging = false);
-        _addPaths(detail.files.map((f) => f.path));
+        _handleDrop(detail);
       },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
