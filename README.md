@@ -189,8 +189,7 @@ HYPERCONNECT_DEVICE_NAME="我的Linux电脑" ./run_ui.sh
 ```
 
 它会优先启动 `build/linux/x64/release/bundle/hyperconnect_flutter`（兼容 debug 构建）。
-界面启动后会自动启动内嵌运行时并连接本地 RPC Socket，可完成：**扫码登录小米账号**（点击「扫码登录」弹出二维码，用小米手机 设置 → 小米账号 → 扫一扫 扫码确认后自动换取服务令牌并申请证书）、账号同步/证书申请、设备发现与选中、
-文件互发（填写绝对路径逗号分隔）、取消传输、无线 ADB 配对（IP + 配对码 / 获取提示）、剪贴板开关与事件日志查看。
+界面启动后会自动启动内嵌运行时并连接本地 RPC Socket。主界面精简为三块：**账号**（扫码登录 / 账号令牌登录 / 证书状态 / 退出登录）、**附近设备**（在线状态、点击选中、移除）、**跨设备剪贴板开关**；发送文件、无线 ADB 配对放在底部按钮弹窗中，诊断信息与事件日志收进右上角图标，操作结果通过底部 SnackBar 提示。
 
 > 本机（Bazzite）缺少 `clang`/`cmake`/`ninja`/GTK 开发包，构建是在临时 distrobox 容器 `hc-build` 中完成的。
 > 重新构建界面可执行：
@@ -206,8 +205,8 @@ flutter pub get
 flutter run -d linux          # 或 flutter build linux --release
 ```
 
-`lib/main.dart` 启动内嵌 `AppRuntime` 并通过本地 RPC 连接展示：账号状态/同步表单、设备列表（在线、adbReady、状态标签）、
-互传路径发送/取消、配对弹窗输入（target / pairCode / hints）、剪贴板开关与事件日志。界面仅保证功能可用，未做视觉设计。
+`lib/main.dart` 启动内嵌 `AppRuntime` 并通过本地 RPC 连接展示精简界面：账号卡片（扫码/令牌登录、证书状态）、设备卡片（选中/移除）、剪贴板开关；
+底部「发送文件」「无线 ADB 配对」弹窗执行对应操作，右上角「诊断信息」弹窗保留底层状态与最近事件。
 桌面端剪贴板通过 `linux/runner/my_application.cc` 中的 GTK MethodChannel 实现（文本、图片 RGBA、文件 URI 列表读取与文本写入）。
 
 ### 3) 手机端准备

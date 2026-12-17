@@ -18,8 +18,8 @@ Future<void> main() async {
     clipboardBackend: Platform.isMacOS
         ? MacClipboardBackend()
         : Platform.isWindows
-            ? WindowsClipboardBackend()
-            : GtkClipboardBackend(),
+        ? WindowsClipboardBackend()
+        : GtkClipboardBackend(),
   );
   await runtime.start();
   runApp(HyperConnectApp(runtime: runtime));
@@ -34,7 +34,11 @@ class HyperConnectApp extends StatelessWidget {
     return MaterialApp(
       title: 'HyperConnect Flutter',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: Colors.blue, useMaterial3: true),
+      theme: ThemeData(
+        colorSchemeSeed: const Color(0xFF2F6BFF),
+        useMaterial3: true,
+        scaffoldBackgroundColor: const Color(0xFFF6F7F9),
+      ),
       home: RuntimePage(runtime: runtime),
     );
   }
@@ -52,6 +56,7 @@ class _RuntimePageState extends State<RuntimePage> {
   RpcClient? _client;
   StreamSubscription<Map<String, dynamic>>? _eventSub;
   Timer? _pollTimer;
+  Timer? _retryTimer;
   final List<String> _log = [];
 
   Map<String, dynamic>? _status;
@@ -60,7 +65,6 @@ class _RuntimePageState extends State<RuntimePage> {
   Map<String, dynamic>? _hints;
   Map<String, dynamic>? _clipboardState;
   Map<String, dynamic>? _transfer;
-  String? _message;
   bool _busy = false;
   bool _connected = false;
 
@@ -78,15 +82,27 @@ class _RuntimePageState extends State<RuntimePage> {
   }
 
   Future<void> _connect() async {
+    _retryTimer?.cancel();
     try {
       final client = await RpcClient.connect(widget.runtime.socketPath);
+      if (!mounted) {
+        client.close();
+        return;
+      }
       _client = client;
       _connected = true;
       _eventSub = client.events.listen(_onEvent);
-      await _refreshAll();
-      _pollTimer = Timer.periodic(const Duration(seconds: 2), (_) => _refreshAll(silent: true));
-    } catch (e) {
-      if (mounted) setState(() => _message = 'RPC 连接失败: $e');
+      await _refreshAll(silent: true);
+      _pollTimer?.cancel();
+      _pollTimer = Timer.periodic(
+        const Duration(seconds: 2),
+        (_) => _refreshAll(silent: true),
+      );
+      if (mounted) setState(() {});
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _connected = false);
+      _retryTimer = Timer(const Duration(seconds: 1), _connect);
     }
   }
 
@@ -94,28 +110,39 @@ class _RuntimePageState extends State<RuntimePage> {
     final method = event['method'] as String? ?? '';
     final params = event['params'];
     if (!mounted) return;
+    var finishedMessage = '';
     setState(() {
       _log.insert(0, '$method ${params is Map ? params.toString() : ''}');
-      if (_log.length > 40) _log.removeLast();
+      if (_log.length > 30) _log.removeLast();
       if (method == 'device.listChanged' && params is Map) {
         final list = params['devices'];
         if (list is List) {
-          _devices = [for (final d in list) Map<String, dynamic>.from(d as Map)];
+          _devices = [
+            for (final d in list) Map<String, dynamic>.from(d as Map),
+          ];
         }
       } else if (method == 'account.statusChanged' && params is Map) {
         _account = Map<String, dynamic>.from(params);
       } else if (method == 'clipboard.stateChanged' && params is Map) {
-        _clipboardState = {...?_clipboardState, ...Map<String, dynamic>.from(params)};
+        _clipboardState = {
+          ...?_clipboardState,
+          ...Map<String, dynamic>.from(params),
+        };
       } else if (method == 'transfer.progress' && params is Map) {
         _transfer = Map<String, dynamic>.from(params);
         final status = _transfer?['status'];
-        if (status == 'completed' || status == 'failed' || status == 'cancelled' || status == 'rejected') {
-          _message = '传输${status == 'completed' ? '完成' : '结束'}：${_transfer?['fileName'] ?? ''} (${status})';
+        if (status == 'completed' ||
+            status == 'failed' ||
+            status == 'cancelled' ||
+            status == 'rejected') {
+          final name = _transfer?['fileName']?.toString() ?? '';
+          finishedMessage = status == 'completed'
+              ? '传输完成${name.isEmpty ? '' : '：$name'}'
+              : '传输结束${name.isEmpty ? '' : '：$name'}（$status）';
         }
-      } else if (method == 'pairing.result' && params is Map) {
-        _message = params['message']?.toString();
       }
     });
+    if (finishedMessage.isNotEmpty) _toast(finishedMessage);
   }
 
   Future<void> _refreshAll({bool silent = false}) async {
@@ -132,29 +159,57 @@ class _RuntimePageState extends State<RuntimePage> {
         _status = Map<String, dynamic>.from(status as Map);
         _account = Map<String, dynamic>.from(account as Map);
         final list = (deviceList as Map)['devices'];
-        _devices = [if (list is List) for (final d in list) Map<String, dynamic>.from(d as Map)];
+        _devices = [
+          if (list is List)
+            for (final d in list) Map<String, dynamic>.from(d as Map),
+        ];
         _clipboardState = Map<String, dynamic>.from(clipboard as Map);
         final t = Map<String, dynamic>.from(transfer as Map);
         if (t['running'] == true) {
           _transfer = {...?_transfer, ...t};
-        } else if (_transfer?['status'] != 'completed' && _transfer?['status'] != 'failed') {
+        } else {
           _transfer = null;
         }
       });
     } catch (e) {
-      if (!silent && mounted) setState(() => _message = '刷新状态失败: $e');
+      if (!silent && mounted) _toast('刷新状态失败：$e');
     }
   }
 
-  Future<void> _call(String method, Map<String, dynamic> params) async {
-    if (_busy) return;
+  void _toast(String text) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(text),
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 3),
+        ),
+      );
+  }
+
+  Future<dynamic> _call(
+    String method,
+    Map<String, dynamic> params, {
+    String? successMessage,
+    bool silentSuccess = false,
+  }) async {
+    if (_busy) return null;
     setState(() => _busy = true);
     try {
       final result = await _client?.call(method, params);
-      if (mounted) setState(() => _message = '$method → $result');
-      await _refreshAll();
+      if (!mounted) return result;
+      await _refreshAll(silent: true);
+      if (!silentSuccess && successMessage != null) {
+        _toast(successMessage);
+      }
+      return result;
     } catch (e) {
-      if (mounted) setState(() => _message = '$method 失败: $e');
+      if (mounted) _toast('操作失败：$e');
+      return null;
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -169,18 +224,315 @@ class _RuntimePageState extends State<RuntimePage> {
       builder: (_) => QrLoginDialog(client: client),
     );
     if (ok == true && mounted) {
-      await _refreshAll();
+      await _refreshAll(silent: true);
       final uid = _account?['userId'];
       if (uid is String) _userId.text = uid;
-      if (mounted) {
-        setState(() => _message = '扫码登录成功，证书状态：${_account?['certsReady'] == true ? '已就绪' : (_account?['certsError'] ?? '申请中/失败')}');
-      }
+      final ready = _account?['certsReady'] == true;
+      _toast(ready ? '扫码登录成功，证书已就绪' : '扫码登录成功，正在申请设备证书');
     }
+  }
+
+  Future<void> _logout() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('退出登录'),
+        content: const Text('退出后将停止设备发现、互传和剪贴板同步，确定继续吗？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('退出'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _call('account.logout', {}, successMessage: '已退出登录');
+    }
+  }
+
+  Future<void> _showManualLoginDialog() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('使用账号令牌登录'),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _field(_userId, '小米 userId'),
+              const SizedBox(height: 10),
+              _field(_passToken, 'passToken', obscure: true),
+              const SizedBox(height: 10),
+              _field(_nickName, '昵称（可选）'),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('登录'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    if (_userId.text.trim().isEmpty || _passToken.text.trim().isEmpty) {
+      _toast('请输入 userId 和 passToken');
+      return;
+    }
+    await _call('account.sync', {
+      'loggedIn': true,
+      'userId': _userId.text.trim(),
+      'passToken': _passToken.text.trim(),
+      if (_nickName.text.trim().isNotEmpty) 'nickName': _nickName.text.trim(),
+    }, successMessage: '账号已提交，正在申请设备证书');
+  }
+
+  Future<void> _showSendDialog(Map<String, dynamic>? selected) async {
+    if (selected == null) {
+      _toast('请先在上方选择一台设备');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('发送文件'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('发送到 ${selected['name']}'),
+              const SizedBox(height: 10),
+              _field(_filePaths, '文件绝对路径（每行一个，或用逗号分隔）', maxLines: 3),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('发送'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final paths = _filePaths.text
+        .split(RegExp(r'[\n,]'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (paths.isEmpty) {
+      _toast('请输入至少一个文件路径');
+      return;
+    }
+    await _call('transfer.send', {
+      'deviceId': selected['id'],
+      'filePaths': paths,
+    }, successMessage: '已开始发送 ${paths.length} 个文件');
+  }
+
+  Future<void> _submitPairing(String target, String code) async {
+    final result = await _call('pairing.submit', {
+      'target': target,
+      'pairCode': code,
+    }, silentSuccess: true);
+    if (result is Map) {
+      final ok = result['ok'] == true;
+      final message = result['message']?.toString();
+      _toast(
+        message != null && message.isNotEmpty
+            ? message
+            : (ok ? '配对成功' : '配对失败'),
+      );
+    }
+  }
+
+  Future<void> _showPairingDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final cs = Theme.of(ctx).colorScheme;
+            final hints = _hints;
+            final pairingAddrs =
+                (hints?['pairingAddrs'] as List?)
+                    ?.whereType<Object>()
+                    .toList() ??
+                const [];
+            final candidateIps =
+                (hints?['candidateIps'] as List?)
+                    ?.whereType<Object>()
+                    .toList() ??
+                const [];
+            return AlertDialog(
+              title: const Text('无线 ADB 配对'),
+              content: SizedBox(
+                width: 420,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '在手机「开发者选项 → 无线调试」中查看 IP、端口和配对码',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _field(_pairTarget, '手机 IP 或 IP:配对端口'),
+                      const SizedBox(height: 10),
+                      _field(_pairCode, '6 位配对码（可选）'),
+                      const SizedBox(height: 10),
+                      OutlinedButton.icon(
+                        onPressed: _busy
+                            ? null
+                            : () async {
+                                final result = await _call(
+                                  'pairing.getHints',
+                                  {},
+                                  silentSuccess: true,
+                                );
+                                if (result is Map && mounted) {
+                                  setState(() {
+                                    _hints = Map<String, dynamic>.from(result);
+                                  });
+                                  setDialogState(() {});
+                                }
+                              },
+                        icon: const Icon(Icons.search, size: 16),
+                        label: const Text('获取配对提示'),
+                      ),
+                      if (hints != null) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          'ADB 状态：${hints['adbReady'] == true ? '已就绪' : '未就绪'}',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                        if (pairingAddrs.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              '可用配对地址：${pairingAddrs.join('、')}',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        if (candidateIps.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 6,
+                            children: [
+                              for (final ip in candidateIps)
+                                ActionChip(
+                                  label: Text('$ip'),
+                                  onPressed: () {
+                                    _pairTarget.text = ip.toString();
+                                    setDialogState(() {});
+                                  },
+                                ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('关闭'),
+                ),
+                FilledButton(
+                  onPressed: _busy
+                      ? null
+                      : () {
+                          final target = _pairTarget.text.trim();
+                          if (target.isEmpty) {
+                            _toast('请输入手机 IP 或地址');
+                            return;
+                          }
+                          Navigator.of(ctx).pop();
+                          _submitPairing(target, _pairCode.text.trim());
+                        },
+                  child: const Text('配对 / 探测'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _showDiagnostics() async {
+    await _refreshAll(silent: true);
+    if (!mounted) return;
+    final supervisor = _status?['supervisor'] is Map
+        ? _status!['supervisor'] as Map
+        : null;
+    final account = _account;
+    final lines = <String>[
+      '后台服务: ${_connected ? '已连接' : '未连接'}',
+      'Socket: ${widget.runtime.socketPath}',
+      '账号: ${account?['loggedIn'] == true ? '已登录' : '未登录'} · '
+          '证书${account?['certsReady'] == true ? '已就绪' : '未就绪'}',
+      if (account?['certsError'] != null) '证书错误: ${account?['certsError']}',
+      '剪贴板: ${_clipboardState?['enabled'] == true ? '开启' : '关闭'} '
+          '(${_clipboardState?['backend'] ?? '?'})',
+      '设备: ${_devices.length} 台 · ADB 就绪: ${supervisor?['adbReady'] ?? false}',
+      '数据目录: ${_status?['dataDir'] ?? widget.runtime.dataDir}',
+      '接收目录: ${_status?['receiveDirectory'] ?? widget.runtime.receiveDir}',
+      '',
+      '最近事件:',
+      if (_log.isEmpty) '  暂无事件' else ..._log.take(10).map((l) => '  $l'),
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('诊断信息'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              lines.join('\n'),
+              style: const TextStyle(fontSize: 12, height: 1.45),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
   void dispose() {
     _pollTimer?.cancel();
+    _retryTimer?.cancel();
     _eventSub?.cancel();
     _client?.close();
     _userId.dispose();
@@ -192,277 +544,554 @@ class _RuntimePageState extends State<RuntimePage> {
     super.dispose();
   }
 
-  Widget _section(String title, List<Widget> children) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
+  Widget _field(
+    TextEditingController controller,
+    String label, {
+    bool obscure = false,
+    int maxLines = 1,
+  }) {
+    return TextField(
+      controller: controller,
+      obscureText: obscure,
+      maxLines: maxLines,
+      decoration: InputDecoration(
+        labelText: label,
+        border: const OutlineInputBorder(),
+        isDense: true,
+      ),
+    );
+  }
+
+  Widget _card({required Widget child}) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.black.withValues(alpha: 0.06)),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _statusPill(String label, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
+      ),
+    );
+  }
+
+  Widget _iconTile(IconData icon, {Color? background, Color? foreground}) {
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(
+        color: background ?? const Color(0xFFF1F3F5),
+        borderRadius: BorderRadius.circular(11),
+      ),
+      child: Icon(icon, size: 20, color: foreground),
+    );
+  }
+
+  Widget _buildAccountCard() {
+    final cs = Theme.of(context).colorScheme;
+    final account = _account;
+    final loggedIn = account?['loggedIn'] == true;
+    final certsReady = account?['certsReady'] == true;
+    final certError = account?['certsError'];
+    final displayName =
+        account?['nickName'] ?? account?['displayName'] ?? account?['userId'];
+    final showPending = loggedIn && !certsReady && certError == null;
+    final showError = loggedIn && certError != null;
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _iconTile(
+                loggedIn ? Icons.person : Icons.person_outline,
+                background: cs.primaryContainer,
+                foreground: cs.onPrimaryContainer,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      loggedIn ? '${displayName ?? '已登录'}' : '未登录小米账号',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      showPending
+                          ? '正在申请设备证书…'
+                          : showError
+                          ? '设备证书申请失败'
+                          : loggedIn
+                          ? '证书已就绪，互联服务运行中'
+                          : '登录后即可同步剪贴板、发现附近设备',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: showError ? cs.error : cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              _statusPill(
+                showPending
+                    ? '申请中'
+                    : (loggedIn ? (showError ? '异常' : '已就绪') : '未登录'),
+                showError
+                    ? cs.error
+                    : loggedIn
+                    ? (certsReady ? Colors.green : Colors.orange)
+                    : cs.outline,
+              ),
+            ],
+          ),
+          if (showError) ...[
+            const SizedBox(height: 10),
+            Text(
+              '证书申请失败：$certError',
+              style: TextStyle(fontSize: 12, color: cs.error),
+            ),
+          ],
+          const SizedBox(height: 14),
+          if (!loggedIn)
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.icon(
+                  onPressed: _busy ? null : _openQrLogin,
+                  icon: const Icon(Icons.qr_code_2, size: 18),
+                  label: const Text('扫码登录'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _showManualLoginDialog,
+                  icon: const Icon(Icons.key_outlined, size: 18),
+                  label: const Text('账号令牌'),
+                ),
+              ],
+            )
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => _call(
+                          'account.refreshCertificates',
+                          {},
+                          successMessage: '已刷新设备证书',
+                        ),
+                  icon: const Icon(Icons.refresh, size: 16),
+                  label: const Text('刷新证书'),
+                ),
+                TextButton.icon(
+                  onPressed: _busy ? null : _logout,
+                  icon: const Icon(Icons.logout, size: 16),
+                  label: const Text('退出登录'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDevicesCard(List<Map<String, dynamic>> devices) {
+    final cs = Theme.of(context).colorScheme;
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                '附近设备',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              if (devices.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                _statusPill('${devices.length}', cs.primary),
+              ],
+              const Spacer(),
+              TextButton.icon(
+                onPressed: _busy
+                    ? null
+                    : () => _call(
+                        'device.refreshDiscovery',
+                        {},
+                        silentSuccess: true,
+                      ),
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('刷新'),
+              ),
+            ],
+          ),
+          if (devices.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Row(
+                children: [
+                  const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      '正在查找同一局域网内的设备…',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
+            for (var i = 0; i < devices.length; i++) ...[
+              if (i > 0)
+                Divider(height: 1, color: Colors.black.withValues(alpha: 0.05)),
+              _buildDeviceTile(devices[i]),
+            ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDeviceTile(Map<String, dynamic> d) {
+    final cs = Theme.of(context).colorScheme;
+    final selected = d['selected'] == true;
+    final online = d['online'] == true;
+    final isPhone = d['type'] == 'phone';
+    final name = '${d['name'] ?? '未知设备'}';
+    final status = '${d['statusLabel'] ?? (online ? '在线' : '离线')}';
+    final addr = '${d['addr'] ?? ''}';
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () =>
+          _call('device.select', {'deviceId': d['id']}, silentSuccess: true),
       child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+        child: Row(
           children: [
-            Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            ...children,
+            _iconTile(
+              isPhone ? Icons.smartphone : Icons.laptop_mac,
+              background: selected
+                  ? cs.primaryContainer
+                  : const Color(0xFFF1F3F5),
+              foreground: selected
+                  ? cs.onPrimaryContainer
+                  : cs.onSurfaceVariant,
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      if (selected) ...[
+                        const SizedBox(width: 6),
+                        Icon(Icons.check_circle, size: 15, color: cs.primary),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    '$status${addr.isEmpty ? '' : ' · $addr'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: online ? cs.onSurfaceVariant : cs.outline,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuButton<String>(
+              tooltip: '更多',
+              icon: Icon(
+                Icons.more_horiz,
+                size: 20,
+                color: cs.onSurfaceVariant,
+              ),
+              onSelected: (value) {
+                if (value == 'remove') {
+                  _call('device.remove', {
+                    'deviceId': d['id'],
+                  }, successMessage: '已移除设备');
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'remove', child: Text('移除设备')),
+              ],
+            ),
           ],
         ),
       ),
     );
   }
 
-  Widget _field(TextEditingController controller, String label, {bool obscure = false, int maxLines = 1}) {
-    return TextField(
-      controller: controller,
-      obscureText: obscure,
-      maxLines: maxLines,
-      decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true),
+  Widget _buildClipboardCard(bool enabled) {
+    final cs = Theme.of(context).colorScheme;
+    return _card(
+      child: Row(
+        children: [
+          _iconTile(
+            Icons.content_paste,
+            background: enabled ? cs.primaryContainer : const Color(0xFFF1F3F5),
+            foreground: enabled ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '跨设备剪贴板',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  enabled ? '复制文本或图片后，自动同步到已连接设备' : '已关闭同步',
+                  style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            value: enabled,
+            onChanged: _busy
+                ? null
+                : (v) => _call('clipboard.setEnabled', {
+                    'enabled': v,
+                  }, silentSuccess: true),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTransferCard() {
+    final cs = Theme.of(context).colorScheme;
+    final transfer = _transfer!;
+    final progress =
+        ((transfer['progress'] as num?)?.toDouble() ?? 0).clamp(0, 100) / 100;
+    final fileName = '${transfer['fileName'] ?? '文件'}';
+    final status = '${transfer['status'] ?? 'running'}';
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              _iconTile(
+                Icons.swap_horiz,
+                background: cs.primaryContainer,
+                foreground: cs.onPrimaryContainer,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '正在传输 · $fileName',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '$status · ${(progress * 100).round()}%',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: '取消传输',
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: _busy
+                    ? null
+                    : () =>
+                          _call('transfer.cancel', {}, successMessage: '已取消传输'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: progress <= 0 ? null : progress,
+              minHeight: 6,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionsRow(Map<String, dynamic>? selected) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: WrapAlignment.center,
+      children: [
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () => _showSendDialog(selected),
+          icon: const Icon(Icons.send_outlined, size: 18),
+          label: const Text('发送文件'),
+        ),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _showPairingDialog,
+          icon: const Icon(Icons.wifi_tethering, size: 18),
+          label: const Text('无线 ADB 配对'),
+        ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final selected = _devices.where((d) => d['selected'] == true).firstOrNull;
-    final account = _account;
-    final supervisor = _status?['supervisor'] is Map ? _status!['supervisor'] as Map : null;
     final clipboardEnabled = _clipboardState?['enabled'] == true;
-    final transferRunning = _transfer != null && _transfer!['status'] != 'completed' && _transfer!['status'] != 'failed';
+    final transferRunning =
+        _transfer != null && _transfer!['status'] != 'completed';
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('小米互联 · HyperConnect Flutter'),
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        titleSpacing: 20,
+        title: Row(
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: cs.primary,
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(
+                Icons.devices_other_rounded,
+                size: 19,
+                color: cs.onPrimary,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text(
+              'HyperConnect',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
         actions: [
           Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Chip(
-              label: Text(_connected ? 'RPC 已连接' : 'RPC 未连接'),
-              visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.only(right: 2),
+            child: Tooltip(
+              message: _connected ? '后台服务已连接' : '后台服务未连接',
+              child: Container(
+                width: 9,
+                height: 9,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: _connected ? Colors.green : Colors.orange,
+                ),
+              ),
             ),
           ),
+          IconButton(
+            tooltip: '诊断信息',
+            icon: const Icon(Icons.monitor_heart_outlined),
+            onPressed: _showDiagnostics,
+          ),
+          const SizedBox(width: 8),
         ],
       ),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1100),
+          constraints: const BoxConstraints(maxWidth: 680),
           child: ListView(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
             children: [
-              _section('概览', [
-                SelectableText(
-                  'Socket: ${widget.runtime.socketPath}\n'
-                  '数据目录: ${_status?['dataDir'] ?? widget.runtime.dataDir}\n'
-                  '接收目录: ${_status?['receiveDirectory'] ?? widget.runtime.receiveDir}\n'
-                  '设备数: ${_devices.length}    ADB 就绪: ${supervisor?['adbReady'] ?? false}\n'
-                  '剪贴板: ${_clipboardState?['backend'] ?? '?'} / ${clipboardEnabled ? '开启' : '关闭'}',
-                ),
-                if (_message != null) ...[
-                  const SizedBox(height: 8),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(8),
-                    color: Colors.blue.withValues(alpha: 0.08),
-                    child: SelectableText(_message!),
+              if (!_connected) ...[
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
                   ),
-                ],
-              ]),
-              _section('账号与证书', [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    SizedBox(width: 220, child: _field(_userId, '小米 userId')),
-                    SizedBox(width: 260, child: _field(_passToken, 'passToken', obscure: true)),
-                    SizedBox(width: 180, child: _field(_nickName, '昵称（可选）')),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    ElevatedButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _call('account.sync', {
-                                'loggedIn': true,
-                                'userId': _userId.text.trim(),
-                                'passToken': _passToken.text.trim(),
-                                if (_nickName.text.trim().isNotEmpty) 'nickName': _nickName.text.trim(),
-                              }),
-                      child: const Text('同步账号 / 申请证书'),
-                    ),
-                    OutlinedButton(
-                      onPressed: _busy ? null : () => _call('account.logout', {}),
-                      child: const Text('退出登录'),
-                    ),
-                    OutlinedButton(
-                      onPressed: _busy ? null : () => _call('account.refreshCertificates', {}),
-                      child: const Text('刷新证书'),
-                    ),
-                    FilledButton.icon(
-                      onPressed: _busy ? null : _openQrLogin,
-                      icon: const Icon(Icons.qr_code_2),
-                      label: const Text('扫码登录'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  account == null
-                      ? '状态未知'
-                      : '已登录: ${account['loggedIn']} | 证书就绪: ${account['certsReady']} | '
-                          'userId: ${account['userId'] ?? '-'} | 错误: ${account['certsError'] ?? '无'}',
-                ),
-              ]),
-              _section('设备', [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(_devices.isEmpty
-                          ? '暂无设备（确保手机与电脑同局域网、同一小米账号并开启互传/剪贴板）'
-                          : '点击设备卡片选中目标设备'),
-                    ),
-                    TextButton(
-                      onPressed: _busy ? null : () => _call('device.refreshDiscovery', {}),
-                      child: const Text('刷新发现'),
-                    ),
-                  ],
-                ),
-                for (final d in _devices)
-                  Card(
-                    color: d['selected'] == true ? Colors.blue.withValues(alpha: 0.12) : null,
-                    child: ListTile(
-                      dense: true,
-                      leading: Icon(d['type'] == 'phone' ? Icons.smartphone : Icons.computer),
-                      title: Text('${d['name']}  (${d['type']})   ${d['selected'] == true ? '★ 已选中' : ''}'),
-                      subtitle: Text(
-                        '${d['statusLabel']}  |  adbReady=${d['adbReady']}  |  ${d['addr']}\n'
-                        'id=${d['id']}  文件互传=${d['capabilities']?['fileTransfer']}  剪贴板=${d['capabilities']?['clipboard']}',
-                      ),
-                      isThreeLine: true,
-                      onTap: () => _call('device.select', {'deviceId': d['id']}),
-                      trailing: IconButton(
-                        tooltip: '移除缓存设备',
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () => _call('device.remove', {'deviceId': d['id']}),
-                      ),
-                    ),
+                  decoration: BoxDecoration(
+                    color: Colors.orange.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(12),
                   ),
-              ]),
-              _section('小米互传', [
-                Text('发送目标: ${selected == null ? '未选择（请先发现并选中设备）' : '${selected['name']} (${selected['id']})'}'),
-                const SizedBox(height: 8),
-                _field(_filePaths, '要发送的文件绝对路径（多个用逗号分隔）'),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    ElevatedButton(
-                      onPressed: selected == null || _busy
-                          ? null
-                          : () => _call('transfer.send', {
-                                'deviceId': selected['id'],
-                                'filePaths': _filePaths.text
-                                    .split(',')
-                                    .map((s) => s.trim())
-                                    .where((s) => s.isNotEmpty)
-                                    .toList(),
-                              }),
-                      child: const Text('发送文件'),
-                    ),
-                    OutlinedButton(
-                      onPressed: _busy ? null : () => _call('transfer.cancel', {}),
-                      child: const Text('取消传输'),
-                    ),
-                  ],
-                ),
-                if (transferRunning) ...[
-                  const SizedBox(height: 8),
-                  LinearProgressIndicator(value: (_transfer!['progress'] as num? ?? 0) / 100),
-                  const SizedBox(height: 4),
-                  Text('传输中: ${_transfer!['fileName'] ?? ''}  ${_transfer!['direction']}  '
-                      '${_transfer!['status']}  ${_transfer!['progress']}%  '
-                      '${_transfer!['currentSize']}/${_transfer!['totalSize']}'),
-                ] else if (_transfer != null) ...[
-                  const SizedBox(height: 8),
-                  Text('上次传输: ${_transfer!['fileName'] ?? ''}  状态=${_transfer!['status']}  '
-                      '进度=${_transfer!['progress']}%  ${_transfer!['error'] ?? ''}'),
-                ],
-              ]),
-              _section('无线 ADB 配对', [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    SizedBox(width: 260, child: _field(_pairTarget, '手机 IP 或 IP:配对端口')),
-                    SizedBox(width: 200, child: _field(_pairCode, '6 位配对码（可选）')),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  children: [
-                    ElevatedButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _call('pairing.submit', {
-                                'target': _pairTarget.text.trim(),
-                                'pairCode': _pairCode.text.trim(),
-                              }),
-                      child: const Text('配对 / 探测'),
-                    ),
-                    OutlinedButton(
-                      onPressed: _busy
-                          ? null
-                          : () async {
-                              setState(() => _busy = true);
-                              try {
-                                final r = await _client?.call('pairing.getHints');
-                                if (mounted && r is Map) {
-                                  setState(() => _hints = Map<String, dynamic>.from(r));
-                                }
-                              } catch (e) {
-                                if (mounted) setState(() => _message = '获取提示失败: $e');
-                              } finally {
-                                if (mounted) setState(() => _busy = false);
-                              }
-                            },
-                      child: const Text('获取配对提示'),
-                    ),
-                  ],
-                ),
-                if (_hints != null) ...[
-                  const SizedBox(height: 8),
-                  Text('adbReady=${_hints!['adbReady']}  配对端口: ${(_hints!['pairingAddrs'] as List?)?.join(', ') ?? '无'}'),
-                  Text('候选 IP（点击填入）:'),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      for (final ip in (_hints!['candidateIps'] as List? ?? const []))
-                        ActionChip(
-                          label: Text(ip.toString()),
-                          onPressed: () {
-                            _pairTarget.text = ip.toString();
-                          },
-                        ),
-                    ],
+                  child: const Text(
+                    '正在连接后台服务…',
+                    style: TextStyle(fontSize: 12.5),
                   ),
-                ],
-              ]),
-              _section('跨设备剪贴板', [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('启用跨设备剪贴板同步'),
-                  subtitle: Text('后端: ${_clipboardState?['backend'] ?? '?'}  '
-                      'changeSeq: ${_clipboardState?['changeSeq'] ?? 0}  '
-                      '最近事件: ${_clipboardState?['lastEvent'] ?? '-'}'),
-                  value: clipboardEnabled,
-                  onChanged: _busy ? null : (v) => _call('clipboard.setEnabled', {'enabled': v}),
                 ),
-              ]),
-              _section('事件日志', [
-                if (_log.isEmpty)
-                  const Text('暂无事件')
-                else
-                  for (final line in _log)
-                    Text(line, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
-              ]),
+                const SizedBox(height: 12),
+              ],
+              _buildAccountCard(),
+              const SizedBox(height: 16),
+              _buildDevicesCard(_devices),
+              const SizedBox(height: 16),
+              _buildClipboardCard(clipboardEnabled),
+              if (transferRunning) ...[
+                const SizedBox(height: 16),
+                _buildTransferCard(),
+              ],
+              const SizedBox(height: 18),
+              _buildActionsRow(selected),
             ],
           ),
         ),
@@ -470,7 +1099,6 @@ class _RuntimePageState extends State<RuntimePage> {
     );
   }
 }
-
 
 class QrLoginDialog extends StatefulWidget {
   final RpcClient client;
@@ -539,9 +1167,13 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
     _polling = true;
     while (mounted && !_cancelled && _sessionId == sid) {
       try {
-        final r = await widget.client.call('account.qrPoll', {'sessionId': sid});
+        final r = await widget.client.call('account.qrPoll', {
+          'sessionId': sid,
+        });
         if (!mounted || _cancelled) break;
-        final map = r is Map ? Map<String, dynamic>.from(r) : <String, dynamic>{};
+        final map = r is Map
+            ? Map<String, dynamic>.from(r)
+            : <String, dynamic>{};
         final status = map['status']?.toString();
         if (status == 'confirmed') {
           _polling = false;
@@ -583,7 +1215,9 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
     _cancelled = true;
     final sid = _sessionId;
     if (sid != null) {
-      widget.client.call('account.qrCancel', {'sessionId': sid}).catchError((_) => null);
+      widget.client
+          .call('account.qrCancel', {'sessionId': sid})
+          .catchError((_) => null);
     }
   }
 
@@ -598,11 +1232,7 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
     final canRefresh = _expired || _error != null;
     return AlertDialog(
       title: const Row(
-        children: [
-          Icon(Icons.qr_code_2),
-          SizedBox(width: 8),
-          Text('扫码登录小米账号'),
-        ],
+        children: [Icon(Icons.qr_code_2), SizedBox(width: 8), Text('扫码登录小米账号')],
       ),
       content: SizedBox(
         width: 420,
@@ -614,20 +1244,35 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
                 Container(
                   color: Colors.white,
                   padding: const EdgeInsets.all(8),
-                  child: Image.memory(_image!, width: 240, height: 240, gaplessPlayback: true),
+                  child: Image.memory(
+                    _image!,
+                    width: 240,
+                    height: 240,
+                    gaplessPlayback: true,
+                  ),
                 ),
-              if (_busy) const Padding(padding: EdgeInsets.all(12), child: LinearProgressIndicator()),
+              if (_busy)
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: LinearProgressIndicator(),
+                ),
               if (_status.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Text(_status, textAlign: TextAlign.center),
               ],
               if (_error != null) ...[
                 const SizedBox(height: 8),
-                SelectableText(_error!, style: const TextStyle(color: Colors.red)),
+                SelectableText(
+                  _error!,
+                  style: const TextStyle(color: Colors.red),
+                ),
               ],
               if (_tips != null && _tips!.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(_tips!, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                Text(
+                  _tips!,
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
+                ),
               ],
               if (_loginUrl != null && _loginUrl!.isNotEmpty) ...[
                 const SizedBox(height: 8),
