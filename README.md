@@ -128,6 +128,8 @@ flutter build macos --release
 ```
 
 产物：`build/macos/Build/Products/Release/hyperconnect_flutter.app`。
+
+macOS 剪贴板支持文本（`pbpaste`/`pbcopy`）与图片（`osascript` JXA 读取 NSPasteboard 的 PNG/TIFF 并转 PNG，电脑→手机图片同步复用 universalClipboard Offer 通道）。
 GitHub Actions 工作流 `.github/workflows/desktop-build.yml` 会在推送 `main` 或手动触发时同时构建 **Linux / Windows / macOS** 三个平台的 release 包并在 Actions 页面提供下载。
 
 ### 3) Flutter Windows 桌面 App
@@ -147,13 +149,14 @@ flutter build windows --release
 产物在 `build\windows\x64\runner\Release\`（`hyperconnect_flutter.exe` 与 `data/`、DLL 目录需一起拷贝分发）。
 
 Windows 适配内容：
+- 图片剪贴板（电脑→手机）：除文本外读取系统剪贴板图片，支持注册 `PNG` 格式与 `CF_DIB` / `CF_DIBV5`（24/32 位 BI_RGB / BI_BITFIELDS）并复用 universalClipboard 图片 Offer 通道同步到手机
 - 剪贴板：`WindowsClipboardBackend` 通过 Win32 FFI（`OpenClipboard` / `GetClipboardData` / `SetClipboardData`）读写文本，无需 GTK
 - RPC：Windows 改用 `127.0.0.1:<port>` 回环 TCP（替代 Unix Domain Socket），`RpcClient` 自动识别
 - 路径：数据目录使用 `%LOCALAPPDATA%\hyperconnect-continuity`，接收目录 `%USERPROFILE%\Downloads\HyperConnect`
 - 文件落盘：`CreateHardLinkW` 实现原子不覆盖发布；跳过 POSIX `chmod`
 - 网络：mDNS / LAN 剪贴板同步在 Windows 上禁用 `reusePort` 并回退绑定；网卡枚举回退 `NetworkInterface.list`
 - ADB：自动查找 `adb.exe`（`%LOCALAPPDATA%\Android\Sdk\platform-tools`、PATH 等）
-- 当前 Windows 剪贴板后端仅支持文本（图片/文件剪贴板仍仅 Linux GTK 后端支持）；PC↔PC 文本同步走相同 UDP 45654 加密协议
+- 当前 Windows/macOS 剪贴板后端支持文本与电脑→手机图片同步（手机→电脑图片与文件复制互通仍未实现，与 Linux 端一致）；PC↔PC 同步目前仅文本，走相同 UDP 45654 加密协议
 
 > 本 Linux 开发机无法实际编译/运行 Windows 产物，`windows/` runner 与 Windows 专用代码仅通过 `flutter analyze` 与 Linux 测试验证；首次在 Windows 上构建若遇到环境/API 报错，可发我编译输出继续修。
 
