@@ -19,6 +19,12 @@ struct _MyApplication {
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
 
 
+static gboolean clipboard_text_is_image_placeholder(const gchar* text) {
+  if (text == nullptr) return FALSE;
+  // KDE Klipper represents image clipboard entries as "▨ WIDTHxHEIGHT".
+  return strncmp(text, "\xE2\x96\xA8 ", 4) == 0;
+}
+
 static gchar* clipboard_klipper_get() {
   g_autoptr(GError) error = nullptr;
   g_autoptr(GDBusConnection) conn =
@@ -32,6 +38,7 @@ static gchar* clipboard_klipper_get() {
   const gchar* text = nullptr;
   g_variant_get(reply, "(&s)", &text);
   if (text == nullptr || *text == '\0') return nullptr;
+  if (clipboard_text_is_image_placeholder(text)) return nullptr;
   return g_strdup(text);
 }
 
@@ -75,7 +82,7 @@ static FlValue* clipboard_read_value() {
     return map;
   }
   gchar* text = gtk_clipboard_wait_for_text(cb);
-  if (text != nullptr && *text != '\0') {
+  if (text != nullptr && *text != '\0' && !clipboard_text_is_image_placeholder(text)) {
     FlValue* map = fl_value_new_map();
     fl_value_set_string_take(map, "type", fl_value_new_string("text"));
     fl_value_set_string_take(map, "text", fl_value_new_string(text));
@@ -83,7 +90,10 @@ static FlValue* clipboard_read_value() {
     return map;
   }
   if (text != nullptr) g_free(text);
-  GdkPixbuf* pix = gtk_clipboard_wait_for_image(cb);
+  GdkPixbuf* pix = nullptr;
+  if (gtk_clipboard_wait_is_image_available(cb)) {
+    pix = gtk_clipboard_wait_for_image(cb);
+  }
   if (pix != nullptr) {
     int width = gdk_pixbuf_get_width(pix);
     int height = gdk_pixbuf_get_height(pix);

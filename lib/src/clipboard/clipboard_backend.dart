@@ -39,7 +39,8 @@ class MemoryClipboardBackend implements ClipboardBackend {
   int? imageWidth;
   int? imageHeight;
   final List<String> writtenTexts = [];
-  final List<({String fileName, String mime, Uint8List bytes})> writtenImages = [];
+  final List<({String fileName, String mime, Uint8List bytes})> writtenImages =
+      [];
 
   MemoryClipboardBackend({this.text});
 
@@ -78,13 +79,13 @@ class MemoryClipboardBackend implements ClipboardBackend {
 
   @override
   Future<ClipboardReadResult> read() async => ClipboardReadResult(
-        text: text,
-        files: files,
-        imagePng: imagePng,
-        imageRgba: imageRgba,
-        imageWidth: imageWidth,
-        imageHeight: imageHeight,
-      );
+    text: text,
+    files: files,
+    imagePng: imagePng,
+    imageRgba: imageRgba,
+    imageWidth: imageWidth,
+    imageHeight: imageHeight,
+  );
 
   @override
   Future<void> writeText(String value) async {
@@ -94,7 +95,11 @@ class MemoryClipboardBackend implements ClipboardBackend {
 
   @override
   Future<void> writeImage(String fileName, String mime, Uint8List bytes) async {
-    writtenImages.add((fileName: fileName, mime: mime, bytes: Uint8List.fromList(bytes)));
+    writtenImages.add((
+      fileName: fileName,
+      mime: mime,
+      bytes: Uint8List.fromList(bytes),
+    ));
     setImagePng(Uint8List.fromList(bytes));
   }
 }
@@ -127,7 +132,10 @@ List<String> parseFileUriList(String raw) {
   final paths = <String>[];
   for (final line in const LineSplitter().convert(raw)) {
     final trimmed = line.trim();
-    if (trimmed.isEmpty || trimmed.startsWith('#') || trimmed == 'copy' || trimmed == 'cut') {
+    if (trimmed.isEmpty ||
+        trimmed.startsWith('#') ||
+        trimmed == 'copy' ||
+        trimmed == 'cut') {
       continue;
     }
     if (!trimmed.startsWith('file://')) continue;
@@ -152,7 +160,8 @@ class ProcessClipboardBackend implements ClipboardBackend {
   bool _initialized = false;
 
   @override
-  String get name => _wayland != null ? 'wl-clipboard' : (_x11 != null ? 'xclip' : 'none');
+  String get name =>
+      _wayland != null ? 'wl-clipboard' : (_x11 != null ? 'xclip' : 'none');
 
   Future<void> _init() async {
     if (_initialized) return;
@@ -187,17 +196,31 @@ class ProcessClipboardBackend implements ClipboardBackend {
     return null;
   }
 
-  Future<ProcessResult?> _run(String bin, List<String> args, {List<int>? stdin}) async {
+  Future<ProcessResult?> _run(
+    String bin,
+    List<String> args, {
+    List<int>? stdin,
+  }) async {
     try {
       if (stdin == null) {
-        return await Process.run(bin, args, stdoutEncoding: null, stderrEncoding: null)
-            .timeout(const Duration(seconds: 3));
+        return await Process.run(
+          bin,
+          args,
+          stdoutEncoding: null,
+          stderrEncoding: null,
+        ).timeout(const Duration(seconds: 3));
       }
       final proc = await Process.start(bin, args);
       proc.stdin.add(stdin);
       await proc.stdin.close();
-      final outFuture = proc.stdout.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
-      final errFuture = proc.stderr.fold<List<int>>(<int>[], (a, b) => a..addAll(b));
+      final outFuture = proc.stdout.fold<List<int>>(
+        <int>[],
+        (a, b) => a..addAll(b),
+      );
+      final errFuture = proc.stderr.fold<List<int>>(
+        <int>[],
+        (a, b) => a..addAll(b),
+      );
       final code = await proc.exitCode;
       return ProcessResult(proc.pid, code, await outFuture, await errFuture);
     } catch (_) {
@@ -231,8 +254,10 @@ class ProcessClipboardBackend implements ClipboardBackend {
     var text = raw.trim();
     if (!text.startsWith('(') || !text.endsWith(')')) return null;
     var inner = text.substring(1, text.length - 1).trim();
-    if (inner.endsWith(',')) inner = inner.substring(0, inner.length - 1).trim();
-    if (inner.length < 2 || !inner.startsWith("'") || !inner.endsWith("'")) return null;
+    if (inner.endsWith(','))
+      inner = inner.substring(0, inner.length - 1).trim();
+    if (inner.length < 2 || !inner.startsWith("'") || !inner.endsWith("'"))
+      return null;
     inner = inner.substring(1, inner.length - 1);
     final out = StringBuffer();
     for (var i = 0; i < inner.length; i++) {
@@ -263,9 +288,12 @@ class ProcessClipboardBackend implements ClipboardBackend {
     final r = await _run(gdbus, [
       'call',
       '--session',
-      '--dest', 'org.kde.klipper',
-      '--object-path', '/klipper',
-      '--method', 'org.kde.klipper.klipper.getClipboardContents',
+      '--dest',
+      'org.kde.klipper',
+      '--object-path',
+      '/klipper',
+      '--method',
+      'org.kde.klipper.klipper.getClipboardContents',
     ]);
     if (r == null || r.exitCode != 0) return null;
     final out = r.stdout is List<int>
@@ -280,9 +308,12 @@ class ProcessClipboardBackend implements ClipboardBackend {
     final r = await _run(gdbus, [
       'call',
       '--session',
-      '--dest', 'org.kde.klipper',
-      '--object-path', '/klipper',
-      '--method', 'org.kde.klipper.klipper.setClipboardContents',
+      '--dest',
+      'org.kde.klipper',
+      '--object-path',
+      '/klipper',
+      '--method',
+      'org.kde.klipper.klipper.setClipboardContents',
       _encodeGvariantString(text),
     ]);
     return r != null && r.exitCode == 0;
@@ -294,7 +325,13 @@ class ProcessClipboardBackend implements ClipboardBackend {
     if (_wayland != null) {
       await _run('wl-copy', ['--type', mime], stdin: bytes);
     } else if (_x11 != null) {
-      await _run('xclip', ['-selection', 'clipboard', '-t', mime, '-i'], stdin: bytes);
+      await _run('xclip', [
+        '-selection',
+        'clipboard',
+        '-t',
+        mime,
+        '-i',
+      ], stdin: bytes);
     } else {
       throw StateError('Clipboard unavailable');
     }
@@ -304,7 +341,9 @@ class ProcessClipboardBackend implements ClipboardBackend {
   Future<ClipboardReadResult> read() async {
     await _init();
     final klipperText = await _klipperGet();
-    if (klipperText != null && klipperText.isNotEmpty) {
+    if (klipperText != null &&
+        klipperText.isNotEmpty &&
+        !klipperText.startsWith('▨ ')) {
       return ClipboardReadResult(text: klipperText);
     }
     if (_wayland != null) {
@@ -315,7 +354,9 @@ class ProcessClipboardBackend implements ClipboardBackend {
       if (types.contains('text/uri-list')) {
         final r = await _run('wl-paste', ['-n', '--type', 'text/uri-list']);
         if (r?.exitCode == 0) {
-          final files = parseFileUriList(utf8.decode(r!.stdout as List<int>, allowMalformed: true));
+          final files = parseFileUriList(
+            utf8.decode(r!.stdout as List<int>, allowMalformed: true),
+          );
           if (files.isNotEmpty) return ClipboardReadResult(files: files);
         }
       }
@@ -323,20 +364,28 @@ class ProcessClipboardBackend implements ClipboardBackend {
         final r = await _run('wl-paste', ['-n', '--type', 'image/png']);
         if (r?.exitCode == 0) {
           final bytes = r!.stdout as List<int>;
-          if (bytes.isNotEmpty) return ClipboardReadResult(imagePng: Uint8List.fromList(bytes));
+          if (bytes.isNotEmpty)
+            return ClipboardReadResult(imagePng: Uint8List.fromList(bytes));
         }
       }
       final r = await _run('wl-paste', ['-n']);
       if (r?.exitCode == 0) {
         final bytes = r!.stdout as List<int>;
         if (bytes.isNotEmpty) {
-          return ClipboardReadResult(text: utf8.decode(bytes, allowMalformed: true));
+          final text = utf8.decode(bytes, allowMalformed: true);
+          if (!text.startsWith('▨ ')) return ClipboardReadResult(text: text);
         }
       }
       return const ClipboardReadResult();
     }
     if (_x11 != null) {
-      final targets = await _run('xclip', ['-selection', 'clipboard', '-o', '-t', 'TARGETS']);
+      final targets = await _run('xclip', [
+        '-selection',
+        'clipboard',
+        '-o',
+        '-t',
+        'TARGETS',
+      ]);
       final targetText = targets?.exitCode == 0
           ? latin1.decode(targets!.stdout as List<int>)
           : '';
@@ -345,31 +394,61 @@ class ProcessClipboardBackend implements ClipboardBackend {
         List<String>? files;
         if (targetText.contains('x-special/gnome-copied-files')) {
           final r = await _run('xclip', [
-            '-selection', 'clipboard', '-o', '-t', 'x-special/gnome-copied-files'
+            '-selection',
+            'clipboard',
+            '-o',
+            '-t',
+            'x-special/gnome-copied-files',
           ]);
           if (r?.exitCode == 0) {
-            files = parseFileUriList(utf8.decode(r!.stdout as List<int>, allowMalformed: true));
+            files = parseFileUriList(
+              utf8.decode(r!.stdout as List<int>, allowMalformed: true),
+            );
           }
         }
         if (files == null || files.isEmpty) {
-          final r = await _run('xclip', ['-selection', 'clipboard', '-o', '-t', 'text/uri-list']);
+          final r = await _run('xclip', [
+            '-selection',
+            'clipboard',
+            '-o',
+            '-t',
+            'text/uri-list',
+          ]);
           if (r?.exitCode == 0) {
-            files = parseFileUriList(utf8.decode(r!.stdout as List<int>, allowMalformed: true));
+            files = parseFileUriList(
+              utf8.decode(r!.stdout as List<int>, allowMalformed: true),
+            );
           }
         }
-        if (files != null && files.isNotEmpty) return ClipboardReadResult(files: files);
+        if (files != null && files.isNotEmpty)
+          return ClipboardReadResult(files: files);
       }
-      final text = await _run('xclip', ['-selection', 'clipboard', '-o', '-t', 'UTF8_STRING']);
+      final text = await _run('xclip', [
+        '-selection',
+        'clipboard',
+        '-o',
+        '-t',
+        'UTF8_STRING',
+      ]);
       if (text?.exitCode == 0) {
         final bytes = text!.stdout as List<int>;
         if (bytes.isNotEmpty) {
-          return ClipboardReadResult(text: utf8.decode(bytes, allowMalformed: true));
+          return ClipboardReadResult(
+            text: utf8.decode(bytes, allowMalformed: true),
+          );
         }
       }
-      final image = await _run('xclip', ['-selection', 'clipboard', '-o', '-t', 'image/png']);
+      final image = await _run('xclip', [
+        '-selection',
+        'clipboard',
+        '-o',
+        '-t',
+        'image/png',
+      ]);
       if (image?.exitCode == 0) {
         final bytes = image!.stdout as List<int>;
-        if (bytes.isNotEmpty) return ClipboardReadResult(imagePng: Uint8List.fromList(bytes));
+        if (bytes.isNotEmpty)
+          return ClipboardReadResult(imagePng: Uint8List.fromList(bytes));
       }
     }
     return const ClipboardReadResult();
