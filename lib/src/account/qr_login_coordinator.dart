@@ -59,10 +59,7 @@ class QrLoginCoordinator {
       return {'status': 'expired'};
     }
     final timeout = remaining < requestTimeout ? remaining : requestTimeout;
-    final result = await client.pollQrLogin(
-      active.start,
-      requestTimeout: timeout,
-    );
+    final result = await client.pollQrLogin(active.start, requestTimeout: timeout);
     if (active.cancelled) {
       _active.remove(sessionId);
       return {'status': 'cancelled'};
@@ -79,8 +76,7 @@ class QrLoginCoordinator {
       _active.remove(sessionId);
       return {
         'status': 'error',
-        'message':
-            result.data['desc']?.toString() ?? 'QR login failed (code $code)',
+        'message': result.data['desc']?.toString() ?? 'QR login failed (code $code)',
       };
     }
     if (!result.data.containsKey('location')) {

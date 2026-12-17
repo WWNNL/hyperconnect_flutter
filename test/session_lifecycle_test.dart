@@ -9,7 +9,6 @@ import 'package:hyperconnect_flutter/src/lyra/negotiation_transport.dart';
 import 'package:hyperconnect_flutter/src/lyra/session.dart';
 import 'package:hyperconnect_flutter/src/lyra/udp.dart';
 import 'package:hyperconnect_flutter/src/transfer/share_queue.dart';
-
 import 'test_support_shim.dart' show TestSupport;
 
 class FakeUdpSocket implements UdpSocketLike {
@@ -72,13 +71,11 @@ void main() {
     final sw = Stopwatch()..start();
     await expectLater(
       session.run(),
-      throwsA(
-        isA<FormatException>().having(
-          (e) => e.message,
-          'message',
-          'Phone authentication timed out',
-        ),
-      ),
+      throwsA(isA<FormatException>().having(
+        (e) => e.message,
+        'message',
+        'Phone authentication timed out',
+      )),
     );
     sw.stop();
     expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(60));

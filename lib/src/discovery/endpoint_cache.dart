@@ -18,11 +18,11 @@ class CachedEndpoint {
   });
 
   Map<String, dynamic> toJson() => {
-    'addr': addr.toString(),
-    'device_id_hex': deviceIdHex,
-    'device_type': deviceType,
-    'model': model,
-  };
+        'addr': addr.toString(),
+        'device_id_hex': deviceIdHex,
+        'device_type': deviceType,
+        'model': model,
+      };
 
   static CachedEndpoint? fromJson(Object? value) {
     if (value is! Map<String, dynamic>) return null;
@@ -84,12 +84,10 @@ Future<List<CachedEndpoint>> loadCachedEndpoints(String path) async {
   }
 }
 
-Future<void> saveCachedEndpoints(
-  String path,
-  List<CachedEndpoint> items,
-) async {
-  final json = const JsonEncoder.withIndent('  ')
-      .convert(items.map((e) => e.toJson()).toList());
+Future<void> saveCachedEndpoints(String path, List<CachedEndpoint> items) async {
+  final json = const JsonEncoder.withIndent('  ').convert(
+    items.map((e) => e.toJson()).toList(),
+  );
   await privateSaveString(path, json);
 }
 
@@ -108,9 +106,7 @@ List<DiscoveredEndpoint> fallbackEndpointsFromCache(
   final parsedIps = <String>[];
   for (final raw in peerIps) {
     final addr = InternetAddress.tryParse(raw.trim());
-    if (addr != null &&
-        addr.type == InternetAddressType.IPv4 &&
-        !parsedIps.contains(addr.address)) {
+    if (addr != null && addr.type == InternetAddressType.IPv4 && !parsedIps.contains(addr.address)) {
       parsedIps.add(addr.address);
     }
   }
@@ -119,29 +115,25 @@ List<DiscoveredEndpoint> fallbackEndpointsFromCache(
       final addr = HostPort(InternetAddress(ip), port);
       if (seen.add(addr.toString())) {
         final tmpl = _templateForPort(cached, port);
-        out.add(
-          DiscoveredEndpoint(
-            addr: addr,
-            deviceIdHex: tmpl?.deviceIdHex ?? 'peer-$ip',
-            deviceType: tmpl?.deviceType ?? 1,
-            model: tmpl?.model,
-            lastSeen: now,
-          ),
-        );
+        out.add(DiscoveredEndpoint(
+          addr: addr,
+          deviceIdHex: tmpl?.deviceIdHex ?? 'peer-$ip',
+          deviceType: tmpl?.deviceType ?? 1,
+          model: tmpl?.model,
+          lastSeen: now,
+        ));
       }
     }
   }
   for (final c in cached) {
     if (seen.add(c.addr.toString())) {
-      out.add(
-        DiscoveredEndpoint(
-          addr: c.addr,
-          deviceIdHex: c.deviceIdHex,
-          deviceType: c.deviceType,
-          model: c.model,
-          lastSeen: now,
-        ),
-      );
+      out.add(DiscoveredEndpoint(
+        addr: c.addr,
+        deviceIdHex: c.deviceIdHex,
+        deviceType: c.deviceType,
+        model: c.model,
+        lastSeen: now,
+      ));
     }
   }
   return out;

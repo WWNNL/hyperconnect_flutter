@@ -25,17 +25,17 @@ import 'message_center.dart';
     'zip' => (code: 18, mime: 'application/zip'),
     'doc' => (code: 35, mime: 'application/msword'),
     'docx' => (
-      code: 36,
-      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    ),
+        code: 36,
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      ),
     'xlsx' => (
-      code: 39,
-      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    ),
+        code: 39,
+        mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      ),
     'pptx' => (
-      code: 42,
-      mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-    ),
+        code: 42,
+        mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+      ),
     'txt' => (code: 189, mime: 'text/plain'),
     'mp4' => (code: 222, mime: 'video/mp4'),
     'mp3' => (code: 138, mime: 'audio/mpeg'),
@@ -62,9 +62,9 @@ class ClipboardSource {
     RandomAccessFile? file,
     FileFingerprint? stamp,
     String? path,
-  }) : _file = file,
-       _stamp = stamp,
-       _path = path;
+  })  : _file = file,
+        _stamp = stamp,
+        _path = path;
 
   Future<void> check() async {
     final path = _path;
@@ -117,10 +117,7 @@ class ClipboardOffer {
 
   ClipboardOffer({required this.sequence, required this.files});
 
-  static Future<ClipboardOffer> fromContent(
-    ClipboardContent content,
-    int sequence,
-  ) async {
+  static Future<ClipboardOffer> fromContent(ClipboardContent content, int sequence) async {
     switch (content) {
       case ClipboardFiles(:final paths):
         return open(paths, sequence);
@@ -169,17 +166,15 @@ class ClipboardOffer {
           throw const FormatException('Offered files exceed size limit');
         }
         final type = clipboardFileType(name);
-        files.add(
-          ClipboardSource(
-            name: name,
-            size: size,
-            mime: type.mime,
-            code: type.code,
-            file: opened.raf,
-            stamp: opened.stamp,
-            path: path,
-          ),
-        );
+        files.add(ClipboardSource(
+          name: name,
+          size: size,
+          mime: type.mime,
+          code: type.code,
+          file: opened.raf,
+          stamp: opened.stamp,
+          path: path,
+        ));
       }
     } catch (_) {
       for (final f in files) {
@@ -205,8 +200,7 @@ class ClipboardOffer {
       throw const FormatException('Oversized clipboard request');
     }
     final root = wireFields(rawBytes);
-    if (root == null)
-      throw const FormatException('Malformed clipboard request');
+    if (root == null) throw const FormatException('Malformed clipboard request');
     int number(List<WireField> fields, int id) {
       final matching = fields.where((f) => f.id == id).toList();
       if (matching.isEmpty) return 0;
@@ -225,22 +219,19 @@ class ClipboardOffer {
     }
 
     final kind = number(root, 1);
-    if (root.length != 2)
-      throw const FormatException('Ambiguous clipboard envelope');
+    if (root.length != 2) throw const FormatException('Ambiguous clipboard envelope');
     final bodyField = switch (kind) {
       1 => 3,
       4 => 6,
       _ => throw const FormatException('Unsupported clipboard request'),
     };
     final body = wireFields(data(root, bodyField));
-    if (body == null)
-      throw const FormatException('Malformed clipboard request');
+    if (body == null) throw const FormatException('Malformed clipboard request');
     final seq = number(body, 1);
     if (seq != sequence) throw const FormatException('Expired clipboard offer');
     switch (kind) {
       case 1:
-        if (body.length > 1 ||
-            body.any((f) => f is! WireInteger || f.id != 1)) {
+        if (body.length > 1 || body.any((f) => f is! WireInteger || f.id != 1)) {
           throw const FormatException('Invalid clipboard metadata request');
         }
         final response = <int>[...wireInteger(1, sequence)];
@@ -258,8 +249,7 @@ class ClipboardOffer {
         }
         return ClipboardReply(_envelope(3, 5, response), null);
       case 4:
-        if (body.length > 2 ||
-            body.any((f) => f is! WireInteger || (f.id != 1 && f.id != 2))) {
+        if (body.length > 2 || body.any((f) => f is! WireInteger || (f.id != 1 && f.id != 2))) {
           throw const FormatException('Invalid clipboard file request');
         }
         final index = number(body, 2);

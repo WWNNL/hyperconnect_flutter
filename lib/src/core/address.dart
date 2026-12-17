@@ -42,14 +42,11 @@ class HostPort {
   }
 
   @override
-  String toString() =>
-      isIpv4 ? '${address.address}:$port' : '[${address.address}]:$port';
+  String toString() => isIpv4 ? '${address.address}:$port' : '[${address.address}]:$port';
 
   @override
   bool operator ==(Object other) =>
-      other is HostPort &&
-      other.address.address == address.address &&
-      other.port == port;
+      other is HostPort && other.address.address == address.address && other.port == port;
 
   @override
   int get hashCode => Object.hash(address.address, port);

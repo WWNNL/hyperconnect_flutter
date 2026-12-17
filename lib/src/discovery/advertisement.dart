@@ -51,8 +51,7 @@ class Advertisement {
             throw const FormatException('invalid extended info');
           }
           final f = value[0];
-          final required =
-              1 +
+          final required = 1 +
               (f & 1 != 0 ? 1 : 0) +
               (f & 8 != 0 ? 2 : 0) +
               (f & 16 != 0 ? 1 : 0);
@@ -96,12 +95,15 @@ class _MutableAdvertisement {
   int? kcpPort;
   String? model;
 
-  _MutableAdvertisement({required this.deviceType, required this.deviceId});
+  _MutableAdvertisement({
+    required this.deviceType,
+    required this.deviceId,
+  });
 
   Advertisement build() => Advertisement(
-    deviceType: deviceType,
-    deviceId: deviceId,
-    kcpPort: kcpPort,
-    model: model,
-  );
+        deviceType: deviceType,
+        deviceId: deviceId,
+        kcpPort: kcpPort,
+        model: model,
+      );
 }

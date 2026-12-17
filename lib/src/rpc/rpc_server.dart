@@ -155,7 +155,11 @@ class RpcServer {
   }
 
   void emit(String method, Map<String, dynamic> params) {
-    final payload = {'jsonrpc': '2.0', 'method': method, 'params': params};
+    final payload = {
+      'jsonrpc': '2.0',
+      'method': method,
+      'params': params,
+    };
     for (final conn in List<_RpcClientConn>.of(_clients)) {
       _send(conn, payload);
     }

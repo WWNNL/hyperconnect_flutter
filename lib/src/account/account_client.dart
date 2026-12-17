@@ -7,7 +7,6 @@ import '../core/crypto.dart';
 import '../core/der.dart';
 import '../core/http_client.dart';
 import '../core/private_store.dart';
-
 import 'package:path/path.dart' as p;
 
 class AccountSession {
@@ -26,20 +25,20 @@ class AccountSession {
   });
 
   Map<String, dynamic> toJson() => {
-    'sid': sid,
-    'userId': userId,
-    'cUserId': cUserId,
-    'ssecurity': ssecurity,
-    'serviceToken': serviceToken,
-  };
+        'sid': sid,
+        'userId': userId,
+        'cUserId': cUserId,
+        'ssecurity': ssecurity,
+        'serviceToken': serviceToken,
+      };
 
   factory AccountSession.fromJson(Map<String, dynamic> json) => AccountSession(
-    sid: json['sid'] as String? ?? '',
-    userId: json['userId'] as String? ?? '',
-    cUserId: json['cUserId'] as String? ?? '',
-    ssecurity: json['ssecurity'] as String? ?? '',
-    serviceToken: json['serviceToken'] as String? ?? '',
-  );
+        sid: json['sid'] as String? ?? '',
+        userId: json['userId'] as String? ?? '',
+        cUserId: json['cUserId'] as String? ?? '',
+        ssecurity: json['ssecurity'] as String? ?? '',
+        serviceToken: json['serviceToken'] as String? ?? '',
+      );
 
   AccountSession copyWith({
     String? sid,
@@ -47,13 +46,14 @@ class AccountSession {
     String? cUserId,
     String? ssecurity,
     String? serviceToken,
-  }) => AccountSession(
-    sid: sid ?? this.sid,
-    userId: userId ?? this.userId,
-    cUserId: cUserId ?? this.cUserId,
-    ssecurity: ssecurity ?? this.ssecurity,
-    serviceToken: serviceToken ?? this.serviceToken,
-  );
+  }) =>
+      AccountSession(
+        sid: sid ?? this.sid,
+        userId: userId ?? this.userId,
+        cUserId: cUserId ?? this.cUserId,
+        ssecurity: ssecurity ?? this.ssecurity,
+        serviceToken: serviceToken ?? this.serviceToken,
+      );
 }
 
 class DeviceIdentity {
@@ -65,9 +65,9 @@ class DeviceIdentity {
   Map<String, dynamic> toJson() => {'privateKey': privateKey, 'did': did};
 
   factory DeviceIdentity.fromJson(Map<String, dynamic> json) => DeviceIdentity(
-    privateKey: json['privateKey'] as String? ?? '',
-    did: json['did'] as String? ?? '',
-  );
+        privateKey: json['privateKey'] as String? ?? '',
+        did: json['did'] as String? ?? '',
+      );
 }
 
 class SignedRequest {
@@ -143,9 +143,7 @@ class AccountClient {
       throw const FormatException('Account response has no code');
     }
     if (code != 0) {
-      throw FormatException(
-        'Account service response code $code; details omitted',
-      );
+      throw FormatException('Account service response code $code; details omitted');
     }
   }
 
@@ -157,9 +155,7 @@ class AccountClient {
 
   static String _decimal(Object? value) {
     if (value is int) return value.toString();
-    if (value is String &&
-        value.isNotEmpty &&
-        value.codeUnits.every((c) => c >= 48 && c <= 57)) {
+    if (value is String && value.isNotEmpty && value.codeUnits.every((c) => c >= 48 && c <= 57)) {
       return value;
     }
     throw const FormatException('Invalid account integer');
@@ -185,8 +181,7 @@ class AccountClient {
     final grant = jsonResponse(r.body);
     _checkCode(grant);
 
-    var resolvedCUid =
-        grant['cUserId'] is String && (grant['cUserId'] as String).isNotEmpty
+    var resolvedCUid = grant['cUserId'] is String && (grant['cUserId'] as String).isNotEmpty
         ? grant['cUserId'] as String
         : cUserId;
     for (final (k, v) in r.cookies()) {
@@ -223,9 +218,7 @@ class AccountClient {
       }
     }
     if (serviceToken == null) {
-      throw const FormatException(
-        'STS response did not set serviceToken cookie',
-      );
+      throw const FormatException('STS response did not set serviceToken cookie');
     }
     if (resolvedCUid == null || resolvedCUid.isEmpty) {
       throw const FormatException('Missing cUserId');
@@ -248,10 +241,11 @@ class AccountClient {
       final rest = bodyStr.substring(pos + 7);
       final start = rest.codeUnits.indexWhere((c) => c >= 48 && c <= 57);
       if (start >= 0) {
-        final end = rest.codeUnits.indexWhere((c) => c < 48 || c > 57, start);
-        final digits = end < 0
-            ? rest.substring(start)
-            : rest.substring(start, end);
+        final end = rest.codeUnits.indexWhere(
+          (c) => c < 48 || c > 57,
+          start,
+        );
+        final digits = end < 0 ? rest.substring(start) : rest.substring(start, end);
         if (digits.isNotEmpty) return digits;
       }
     }
@@ -261,8 +255,7 @@ class AccountClient {
   static String _percentEncode(String value) {
     final out = StringBuffer();
     for (final b in utf8.encode(value)) {
-      final unreserved =
-          (b >= 48 && b <= 57) ||
+      final unreserved = (b >= 48 && b <= 57) ||
           (b >= 65 && b <= 90) ||
           (b >= 97 && b <= 122) ||
           b == 45 ||
@@ -333,8 +326,7 @@ class AccountClient {
         'X-XIAOMI-PROTOCAL-FLAG': 'PROTOCAL-HTTPS',
         'MIOT-ENCRYPT-ALGORITHM': 'ENCRYPT-AES',
         'SHA-ALGORITHM': 'HASH-SHA256',
-        'Cookie':
-            'serviceToken=${session.serviceToken}; cUserId=${session.cUserId}',
+        'Cookie': 'serviceToken=${session.serviceToken}; cUserId=${session.cUserId}',
       },
       body: signed.body,
       timeout: const Duration(seconds: 20),
@@ -360,8 +352,7 @@ class AccountClient {
     return result;
   }
 
-  static const String _qrLoginUrl =
-      'https://account.xiaomi.com/longPolling/loginUrl';
+  static const String _qrLoginUrl = 'https://account.xiaomi.com/longPolling/loginUrl';
 
   /// Starts Xiaomi account QR login for the miconnect service (no callback param).
   Future<QrLoginStart> startQrLogin() async {
@@ -378,7 +369,10 @@ class AccountClient {
     final r = await http.request(
       method: 'GET',
       url: url,
-      headers: {'User-Agent': _ua, 'Referer': 'https://account.xiaomi.com/'},
+      headers: {
+        'User-Agent': _ua,
+        'Referer': 'https://account.xiaomi.com/',
+      },
       timeout: const Duration(seconds: 15),
     );
     if (r.status != 200) {
@@ -425,7 +419,10 @@ class AccountClient {
       final r = await http.request(
         method: 'GET',
         url: Uri.parse(start.lpUrl),
-        headers: {'User-Agent': _ua, 'Referer': 'https://account.xiaomi.com/'},
+        headers: {
+          'User-Agent': _ua,
+          'Referer': 'https://account.xiaomi.com/',
+        },
         timeout: requestTimeout,
       );
       if (r.status != 200) return null;
@@ -452,9 +449,10 @@ class AccountClient {
     final nonceStr = _extractNonceRawFromText(result.raw, data);
     final sign = b64Std(sha1Bytes(utf8.encode('nonce=$nonceStr&$ssecurity')));
     var stsUri = Uri.parse(location);
-    stsUri = stsUri.replace(
-      queryParameters: {...stsUri.queryParameters, 'clientSign': sign},
-    );
+    stsUri = stsUri.replace(queryParameters: {
+      ...stsUri.queryParameters,
+      'clientSign': sign,
+    });
     final r2 = await http.request(
       method: 'GET',
       url: stsUri,
@@ -468,16 +466,12 @@ class AccountClient {
     for (final (k, v) in r2.cookies()) {
       if (k == 'serviceToken' && v.isNotEmpty) {
         serviceToken = v;
-      } else if (k == 'cUserId' &&
-          v.isNotEmpty &&
-          (cUserId == null || cUserId.isEmpty)) {
+      } else if (k == 'cUserId' && v.isNotEmpty && (cUserId == null || cUserId.isEmpty)) {
         cUserId = v;
       }
     }
     if (serviceToken == null) {
-      throw const FormatException(
-        'STS response did not set serviceToken cookie',
-      );
+      throw const FormatException('STS response did not set serviceToken cookie');
     }
     if (cUserId == null || cUserId.isEmpty) {
       throw const FormatException('Missing cUserId');
@@ -493,15 +487,9 @@ class AccountClient {
     );
   }
 
-  Future<void> accountCertificate(
-    AccountSession session,
-    String outputPath,
-  ) async {
+  Future<void> accountCertificate(AccountSession session, String outputPath) async {
     final result = await api(session, _lv2Path, utf8.encode('{}\n'));
-    final cert = _requireString(
-      result['result'] as Map<String, dynamic>,
-      'cert',
-    );
+    final cert = _requireString(result['result'] as Map<String, dynamic>, 'cert');
     await privateSaveString(outputPath, cert);
   }
 
@@ -529,21 +517,22 @@ class AccountClient {
     return identity;
   }
 
-  Future<void> deviceCertificate(
-    AccountSession session,
-    String directory,
-  ) async {
+  Future<void> deviceCertificate(AccountSession session, String directory) async {
     final identity = await loadOrCreateDeviceIdentity(directory);
     final csr = await deviceCsr(identity, session.userId);
     await privateSaveString(p.join(directory, 'device.csr'), csr);
     final body = utf8.encode(
-      '${jsonEncode({'did': identity.did, 'deviceType': 14, 'csr': csr, 'uniDid': '', 'preDid': '', 'preUid': 0})}\n',
+      '${jsonEncode({
+        'did': identity.did,
+        'deviceType': 14,
+        'csr': csr,
+        'uniDid': '',
+        'preDid': '',
+        'preUid': 0,
+      })}\n',
     );
     final result = await api(session, _deviceCertPath, body);
-    final cert = _requireString(
-      result['result'] as Map<String, dynamic>,
-      'cert',
-    );
+    final cert = _requireString(result['result'] as Map<String, dynamic>, 'cert');
     await privateSaveString(p.join(directory, 'device-cert.pem'), cert);
   }
 

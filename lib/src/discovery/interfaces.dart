@@ -20,11 +20,9 @@ bool isUsableLanIpv4(InternetAddress address) {
   final o = address.rawAddress;
   if (o.length != 4) return false;
   if (o[0] == 127) return false; // loopback
-  if (o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 0)
-    return false; // unspecified
+  if (o[0] == 0 && o[1] == 0 && o[2] == 0 && o[3] == 0) return false; // unspecified
   if (o[0] == 169 && o[1] == 254) return false; // link-local
-  if (o[0] == 198 && (o[1] & 0xfe) == 18)
-    return false; // benchmark/proxy TUN range
+  if (o[0] == 198 && (o[1] & 0xfe) == 18) return false; // benchmark/proxy TUN range
   return true;
 }
 
@@ -114,11 +112,8 @@ Future<List<LanInterface>> listUsableIpv4Interfaces() async {
 List<({String name, InternetAddress address})>? _interfacesViaFfi() {
   try {
     final lib = DynamicLibrary.process();
-    final getifaddrs = lib.lookupFunction<_GetIfAddrsNative, _GetIfAddrsDart>(
-      'getifaddrs',
-    );
-    final freeifaddrs = lib
-        .lookupFunction<_FreeIfAddrsNative, _FreeIfAddrsDart>('freeifaddrs');
+    final getifaddrs = lib.lookupFunction<_GetIfAddrsNative, _GetIfAddrsDart>('getifaddrs');
+    final freeifaddrs = lib.lookupFunction<_FreeIfAddrsNative, _FreeIfAddrsDart>('freeifaddrs');
     final head = calloc<Pointer<_IfAddrs>>();
     try {
       if (getifaddrs(head) != 0) return null;
@@ -173,11 +168,8 @@ class _IfAddrNet {
 List<_IfAddrNet>? _interfacesWithMasks() {
   try {
     final lib = DynamicLibrary.process();
-    final getifaddrs = lib.lookupFunction<_GetIfAddrsNative, _GetIfAddrsDart>(
-      'getifaddrs',
-    );
-    final freeifaddrs = lib
-        .lookupFunction<_FreeIfAddrsNative, _FreeIfAddrsDart>('freeifaddrs');
+    final getifaddrs = lib.lookupFunction<_GetIfAddrsNative, _GetIfAddrsDart>('getifaddrs');
+    final freeifaddrs = lib.lookupFunction<_FreeIfAddrsNative, _FreeIfAddrsDart>('freeifaddrs');
     final head = calloc<Pointer<_IfAddrs>>();
     try {
       if (getifaddrs(head) != 0) return null;
@@ -188,23 +180,18 @@ List<_IfAddrNet>? _interfacesWithMasks() {
         final flags = ifa.ifa_flags;
         final up = flags & _iffUp != 0;
         final loopback = flags & _iffLoopback != 0;
-        if (up &&
-            !loopback &&
-            ifa.ifa_addr != nullptr &&
-            ifa.ifa_netmask != nullptr) {
+        if (up && !loopback && ifa.ifa_addr != nullptr && ifa.ifa_netmask != nullptr) {
           final family = ifa.ifa_addr.cast<_Sockaddr>().ref.sa_family;
           if (family == _afInet) {
             final sin = ifa.ifa_addr.cast<_SockaddrIn>().ref;
             final maskSin = ifa.ifa_netmask.cast<_SockaddrIn>().ref;
             List<int> bytesOf(int v) => [
-              v & 0xff,
-              (v >> 8) & 0xff,
-              (v >> 16) & 0xff,
-              (v >> 24) & 0xff,
-            ];
-            final addr = InternetAddress.fromRawAddress(
-              Uint8List.fromList(bytesOf(sin.sin_addr)),
-            );
+                  v & 0xff,
+                  (v >> 8) & 0xff,
+                  (v >> 16) & 0xff,
+                  (v >> 24) & 0xff,
+                ];
+            final addr = InternetAddress.fromRawAddress(Uint8List.fromList(bytesOf(sin.sin_addr)));
             final mask = bytesOf(maskSin.sin_addr);
             if (isUsableLanIpv4(addr)) {
               out.add(_IfAddrNet(ifa.ifa_name.toDartString(), addr, mask));

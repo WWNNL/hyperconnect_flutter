@@ -24,30 +24,26 @@ class AccountManager {
   String? certsError;
   bool _enrolling = false;
 
-  AccountManager({
-    required this.dataDir,
-    HttpTransport? http,
-    AccountClient? client,
-  }) : client = client ?? AccountClient(http ?? IoHttpTransport());
+  AccountManager({required this.dataDir, HttpTransport? http, AccountClient? client})
+      : client = client ?? AccountClient(http ?? IoHttpTransport());
 
   Stream<Map<String, dynamic>> get statusChanges => _events.stream;
 
   String? get displayName => nickName ?? userId;
 
-  bool get isReady =>
-      privacyAgreed && loggedIn && certsReady && session != null;
+  bool get isReady => privacyAgreed && loggedIn && certsReady && session != null;
 
   Map<String, dynamic> statusJson() => {
-    'loggedIn': loggedIn,
-    'userId': userId,
-    'cUserId': cUserId,
-    'displayName': displayName,
-    'tokenAvailable': certsReady,
-    'certsReady': certsReady,
-    'certsError': certsError,
-    'nickName': nickName,
-    'hasPassToken': passToken != null && passToken!.isNotEmpty,
-  };
+        'loggedIn': loggedIn,
+        'userId': userId,
+        'cUserId': cUserId,
+        'displayName': displayName,
+        'tokenAvailable': certsReady,
+        'certsReady': certsReady,
+        'certsError': certsError,
+        'nickName': nickName,
+        'hasPassToken': passToken != null && passToken!.isNotEmpty,
+      };
 
   void _emit() {
     if (!_events.isClosed) _events.add(statusJson());
@@ -97,9 +93,7 @@ class AccountManager {
       return;
     }
     final credentialsChanged =
-        uid != this.userId ||
-        token != this.passToken ||
-        cUserId != this.cUserId;
+        uid != this.userId || token != this.passToken || cUserId != this.cUserId;
     this.loggedIn = true;
     this.userId = uid;
     this.cUserId = cUserId ?? this.cUserId;
@@ -145,10 +139,7 @@ class AccountManager {
     await _enroll(force: true);
   }
 
-  Future<void> _enroll({
-    bool force = false,
-    AccountSession? prebuiltSession,
-  }) async {
+  Future<void> _enroll({bool force = false, AccountSession? prebuiltSession}) async {
     if (_enrolling) return;
     _enrolling = true;
     try {
@@ -174,8 +165,7 @@ class AccountManager {
         _emit();
         return;
       }
-      final fresh =
-          prebuiltSession ??
+      final fresh = prebuiltSession ??
           await client.loginWithPassToken(
             userId: userId!,
             cUserId: cUserId,

@@ -9,9 +9,7 @@ import 'clipboard_backend.dart';
 
 /// Flutter Linux backend talking to the GTK runner via a MethodChannel.
 class GtkClipboardBackend implements ClipboardBackend {
-  static const MethodChannel _channel = MethodChannel(
-    'hyperconnect_flutter/clipboard',
-  );
+  static const MethodChannel _channel = MethodChannel('hyperconnect_flutter/clipboard');
 
   @override
   String get name => 'gtk';
@@ -25,9 +23,7 @@ class GtkClipboardBackend implements ClipboardBackend {
       if (type == 'files') {
         final uris = raw['uris'];
         if (uris is List && uris.isNotEmpty) {
-          final files = parseFileUriList(
-            uris.map((e) => e.toString()).join('\n'),
-          );
+          final files = parseFileUriList(uris.map((e) => e.toString()).join('\n'));
           if (files.isNotEmpty) return ClipboardReadResult(files: files);
         }
         return const ClipboardReadResult();
@@ -63,12 +59,7 @@ class GtkClipboardBackend implements ClipboardBackend {
     await _channel.invokeMethod<void>('writeText', {'text': text});
   }
 
-  static Uint8List? _decodeToRgba(
-    Uint8List bytes,
-    int width,
-    int height,
-    img.Image decoded,
-  ) {
+  static Uint8List? _decodeToRgba(Uint8List bytes, int width, int height, img.Image decoded) {
     final out = Uint8List(width * height * 4);
     var off = 0;
     for (var y = 0; y < height; y++) {

@@ -19,23 +19,14 @@ void main() {
       final fields = wireFields(encoded)!;
       expect(fields.length, 2);
       expect(fields[0], const WireInteger(1, 4));
-      expect(
-        wireBytesField(encoded, 8),
-        Uint8List.fromList(wireMessage(1, [1, 2, 3])),
-      );
+      expect(wireBytesField(encoded, 8), Uint8List.fromList(wireMessage(1, [1, 2, 3])));
       expect(wireIntegerField(encoded, 1), 4);
     });
 
     test('rejects overflow and truncation', () {
-      expect(
-        wireFields([8, 255, 255, 255, 255, 255, 255, 255, 255, 255, 2]),
-        isNull,
-      );
+      expect(wireFields([8, 255, 255, 255, 255, 255, 255, 255, 255, 255, 2]), isNull);
       expect(wireFields([0]), isNull);
-      expect(
-        wireFields([10, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1]),
-        isNull,
-      );
+      expect(wireFields([10, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1]), isNull);
       expect(wireFields([10, 3, 1]), isNull);
     });
   });
@@ -66,10 +57,7 @@ void main() {
       expect(branch.kind, 0x100);
       expect(branch.tag, 0);
       expect(tlvNodes(branch.value)![0].value, u32be(1));
-      expect(
-        () => tlvFrame(bytes.sublist(0, bytes.length - 1)),
-        throwsFormatException,
-      );
+      expect(() => tlvFrame(bytes.sublist(0, bytes.length - 1)), throwsFormatException);
     });
 
     test('kind widths enforced', () {
@@ -121,17 +109,10 @@ void main() {
       final info = children[0];
       final subject = derChildren(info.content)[1];
       final cnValue = derChildren(
-        derChildren(derChildren(subject.content).first.content).first.content,
-      )[1];
+          derChildren(derChildren(subject.content).first.content).first.content)[1];
       final expectedHash = b64UrlNoPad(sha256Bytes('AQIDBA12345'.codeUnits));
-      expect(
-        derUtf8String('lyra.$expectedHash.AQIDBA.14').length,
-        greaterThan(0),
-      );
-      expect(
-        String.fromCharCodes(cnValue.content),
-        'lyra.$expectedHash.AQIDBA.14',
-      );
+      expect(derUtf8String('lyra.$expectedHash.AQIDBA.14').length, greaterThan(0));
+      expect(String.fromCharCodes(cnValue.content), 'lyra.$expectedHash.AQIDBA.14');
       // Verify CSR signature with the key contained in the SPKI.
       final infoFields = derChildren(info.content);
       final spki = infoFields[2];

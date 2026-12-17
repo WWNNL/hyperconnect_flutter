@@ -8,7 +8,6 @@ import 'package:hyperconnect_flutter/src/core/der.dart';
 import 'package:hyperconnect_flutter/src/core/wire.dart';
 import 'package:hyperconnect_flutter/src/lyra/handshake.dart';
 import 'package:hyperconnect_flutter/src/lyra/networking.dart';
-
 import 'test_support_shim.dart' show TestSupport;
 import 'support/cert_factory.dart' show lyraCn, wrapFields;
 
@@ -42,66 +41,51 @@ void main() {
       nowMs: 1,
       deviceName: 'bazzite',
     );
-    final namedInfo = nestedField(nestedField(lyraFrameBody(named), [2, 2]), [
-      3,
-      2,
-    ]);
+    final namedInfo = nestedField(nestedField(lyraFrameBody(named), [2, 2]), [3, 2]);
     expect(String.fromCharCodes(nestedField(namedInfo, [6])), 'bazzite');
   });
 
-  test(
-    'networking probe advertises services and parses back as local peer',
-    () {
-      final ca = TestSupport.ca;
-      final did = b64UrlNoPadDecode('AQIDBA');
-      final deviceKey = TestSupport.newKey();
-      final certDer = ca.issueLeaf(
-        subjectKeyScalar: deviceKey.scalar,
-        subjectCn: lyraCn('AQIDBA', '10086', 14),
-      );
-      final sessionKey = randomBytes(32);
-      final probe = networkingProbe(
-        deviceName: 'test-host',
-        mitalkId: 'v1:4:pc_abc',
-        did4: did,
-        uid: '10086',
-        devicePrivateScalar: deviceKey.scalar,
-        deviceCertDer: certDer,
-        sessionKey: sessionKey,
-      );
-      expect(probe[0], 0x29);
-      final body = probe.sublist(4);
-      expect(body[0], 1);
-      expect(body[1], 1);
-      final plaintext = aesGcmDecrypt(
-        sessionKey,
-        body.sublist(2, 14),
-        body.sublist(14),
-      );
-      final peer = parsePeer(plaintext);
-      expect(peer, isNotNull);
-      expect(peer!.id, '01020304');
-      expect(peer.name, 'test-host');
-      expect(peer.deviceType, 14);
-      expect(peer.canShareFiles, isTrue);
-      final names = peer.services.map((s) => s.name).toList();
-      expect(
-        names,
-        containsAll([
-          'universalClipboard',
-          'miLyraShare',
-          'miLyraShareTransfer',
-          'assistantFile',
-          'assistantA2a',
-        ]),
-      );
-      final a2a = peer.services.firstWhere((s) => s.name == 'assistantA2a');
-      expect(a2a.package, assistantPackage);
-      expect(a2a.data.sublist(0, 2), [1, 11]);
-      expect(utf8.decode(a2a.data.sublist(2)), 'v1:4:pc_abc');
-      expect(parsePeer([1, ...plaintext.sublist(1)]), isNull);
-    },
-  );
+  test('networking probe advertises services and parses back as local peer', () {
+    final ca = TestSupport.ca;
+    final did = b64UrlNoPadDecode('AQIDBA');
+    final deviceKey = TestSupport.newKey();
+    final certDer = ca.issueLeaf(
+      subjectKeyScalar: deviceKey.scalar,
+      subjectCn: lyraCn('AQIDBA', '10086', 14),
+    );
+    final sessionKey = randomBytes(32);
+    final probe = networkingProbe(
+      deviceName: 'test-host',
+      mitalkId: 'v1:4:pc_abc',
+      did4: did,
+      uid: '10086',
+      devicePrivateScalar: deviceKey.scalar,
+      deviceCertDer: certDer,
+      sessionKey: sessionKey,
+    );
+    expect(probe[0], 0x29);
+    final body = probe.sublist(4);
+    expect(body[0], 1);
+    expect(body[1], 1);
+    final plaintext = aesGcmDecrypt(
+      sessionKey,
+      body.sublist(2, 14),
+      body.sublist(14),
+    );
+    final peer = parsePeer(plaintext);
+    expect(peer, isNotNull);
+    expect(peer!.id, '01020304');
+    expect(peer.name, 'test-host');
+    expect(peer.deviceType, 14);
+    expect(peer.canShareFiles, isTrue);
+    final names = peer.services.map((s) => s.name).toList();
+    expect(names, containsAll(['universalClipboard', 'miLyraShare', 'miLyraShareTransfer', 'assistantFile', 'assistantA2a']));
+    final a2a = peer.services.firstWhere((s) => s.name == 'assistantA2a');
+    expect(a2a.package, assistantPackage);
+    expect(a2a.data.sublist(0, 2), [1, 11]);
+    expect(utf8.decode(a2a.data.sublist(2)), 'v1:4:pc_abc');
+    expect(parsePeer([1, ...plaintext.sublist(1)]), isNull);
+  });
 
   test('full handshake credential verification and session key derivation', () {
     final ca = TestSupport.ca;
@@ -126,31 +110,17 @@ void main() {
 
     final clientPub = encodePublicPoint(clientEphemeral.point);
     final serverPub = encodePublicPoint(serverEphemeral.point);
-    final shared = ecdhSharedSecret(
-      clientEphemeral.scalar,
-      serverEphemeral.point,
-    );
-    expect(
-      shared,
-      ecdhSharedSecret(serverEphemeral.scalar, clientEphemeral.point),
-    );
+    final shared = ecdhSharedSecret(clientEphemeral.scalar, serverEphemeral.point);
+    expect(shared, ecdhSharedSecret(serverEphemeral.scalar, clientEphemeral.point));
 
     final suites = Uint8List.fromList([
       ...wireInteger(1, 1),
       ...wireMessage(2, serverRandom),
       ...wireInteger(3, 16),
       ...wireInteger(4, 8),
-      ...wireMessage(
-        5,
-        Uint8List.fromList([
-          ...wireInteger(1, 1),
-          ...wireMessage(2, serverPub),
-        ]),
-      ),
+      ...wireMessage(5, Uint8List.fromList([...wireInteger(1, 1), ...wireMessage(2, serverPub)])),
     ]);
-    final serverCredSig = derEcdsaSignature(
-      ecdsaSign(serverDevice.scalar, [...serverPub, ...clientPub]),
-    );
+    final serverCredSig = derEcdsaSignature(ecdsaSign(serverDevice.scalar, [...serverPub, ...clientPub]));
     final credential = Uint8List.fromList([
       ...wireMessage(1, serverCertDer),
       ...wireMessage(2, serverCredSig),
@@ -188,10 +158,7 @@ void main() {
       replyBody: replyBody,
       info: info,
     );
-    expect(
-      encodePublicPoint(result.peerKey),
-      encodePublicPoint(serverDevice.point),
-    );
+    expect(encodePublicPoint(result.peerKey), encodePublicPoint(serverDevice.point));
     expect(result.frame[0], 17);
 
     final expectedSessionKey = hkdfSha256(
@@ -203,10 +170,7 @@ void main() {
     final finishedIv = randomBytes(12);
     final encryptedFinished = Uint8List.fromList([
       ...finishedIv,
-      ...aesGcmEncrypt(expectedSessionKey, finishedIv, [
-        ...shared,
-        ...serverPub,
-      ]),
+      ...aesGcmEncrypt(expectedSessionKey, finishedIv, [...shared, ...serverPub]),
     ]);
     final finishedReply = logicalReply([7, 2, 6, 5, 1], encryptedFinished);
     final derived = verifyFinished(
@@ -242,8 +206,7 @@ void main() {
       throwsFormatException,
     );
     // Tampered credential rejects.
-    final badCredential = Uint8List.fromList(credential)
-      ..[credential.length - 1] ^= 1;
+    final badCredential = Uint8List.fromList(credential)..[credential.length - 1] ^= 1;
     expect(
       () => verifyCredential(
         credential: badCredential,
