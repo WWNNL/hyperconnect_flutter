@@ -26,6 +26,9 @@ abstract class ClipboardBackend {
   String get name;
   Future<ClipboardReadResult> read();
   Future<void> writeText(String text);
+  Future<void> writeImage(String fileName, String mime, Uint8List bytes) async {
+    throw UnsupportedError('image clipboard not supported by $name');
+  }
 }
 
 class MemoryClipboardBackend implements ClipboardBackend {
@@ -36,6 +39,7 @@ class MemoryClipboardBackend implements ClipboardBackend {
   int? imageWidth;
   int? imageHeight;
   final List<String> writtenTexts = [];
+  final List<({String fileName, String mime, Uint8List bytes})> writtenImages = [];
 
   MemoryClipboardBackend({this.text});
 
@@ -86,6 +90,12 @@ class MemoryClipboardBackend implements ClipboardBackend {
   Future<void> writeText(String value) async {
     writtenTexts.add(value);
     setText(value);
+  }
+
+  @override
+  Future<void> writeImage(String fileName, String mime, Uint8List bytes) async {
+    writtenImages.add((fileName: fileName, mime: mime, bytes: Uint8List.fromList(bytes)));
+    setImagePng(Uint8List.fromList(bytes));
   }
 }
 
@@ -276,6 +286,18 @@ class ProcessClipboardBackend implements ClipboardBackend {
       _encodeGvariantString(text),
     ]);
     return r != null && r.exitCode == 0;
+  }
+
+  @override
+  Future<void> writeImage(String fileName, String mime, Uint8List bytes) async {
+    await _init();
+    if (_wayland != null) {
+      await _run('wl-copy', ['--type', mime], stdin: bytes);
+    } else if (_x11 != null) {
+      await _run('xclip', ['-selection', 'clipboard', '-t', mime, '-i'], stdin: bytes);
+    } else {
+      throw StateError('Clipboard unavailable');
+    }
   }
 
   @override

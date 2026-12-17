@@ -100,4 +100,28 @@ class ClipboardManager {
     changeSeq++;
     return changeSeq;
   }
+
+  Future<int> writeRemoteImage(String fileName, String mime, Uint8List bytes) async {
+    await backend.writeImage(fileName, mime, bytes);
+    final result = await backend.read();
+    final imageRgba = result.imageRgba;
+    final imagePng = result.imagePng;
+    if (imageRgba != null) {
+      final width = result.imageWidth ?? 0;
+      final height = result.imageHeight ?? 0;
+      final key = BytesBuilder(copy: false);
+      final wd = Uint8List(8)..buffer.asByteData().setUint64(0, width, Endian.little);
+      final hd = Uint8List(8)..buffer.asByteData().setUint64(0, height, Endian.little);
+      key.add(wd);
+      key.add(hd);
+      key.add(imageRgba.length > 65536 ? imageRgba.sublist(0, 65536) : imageRgba);
+      _lastDigest = _hash(2, key.toBytes());
+    } else if (imagePng != null) {
+      _lastDigest = _hash(2, imagePng);
+    } else if (result.text != null && result.text!.isNotEmpty) {
+      _lastDigest = _hash(1, utf8.encode(result.text!));
+    }
+    changeSeq++;
+    return changeSeq;
+  }
 }

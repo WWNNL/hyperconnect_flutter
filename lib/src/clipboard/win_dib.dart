@@ -105,3 +105,40 @@ import 'dart:typed_data';
   }
   return (rgba: out, width: width, height: height);
 }
+
+/// Parses a Windows CF_HDROP (DROPFILES) clipboard payload into file paths.
+List<String>? decodeWindowsDropFiles(Uint8List data) {
+  if (data.length < 20) return null;
+  final bd = ByteData.sublistView(data);
+  final offset = bd.getUint32(0, Endian.little);
+  final wide = bd.getUint32(16, Endian.little) != 0;
+  if (offset < 20 || offset >= data.length) return null;
+  if (!wide) {
+    final out = <String>[];
+    var start = offset;
+    for (var i = offset; i < data.length; i++) {
+      if (data[i] == 0) {
+        if (i > start) out.add(String.fromCharCodes(data.sublist(start, i)));
+        start = i + 1;
+      }
+    }
+    return out.isEmpty ? null : out;
+  }
+  // Split UTF-16 units on NUL separators.
+  final out = <String>[];
+  var current = <int>[];
+  for (var i = offset; i + 1 < data.length; i += 2) {
+    final c = data[i] | (data[i + 1] << 8);
+    if (c == 0) {
+      if (current.isNotEmpty) {
+        out.add(String.fromCharCodes(current));
+        current = <int>[];
+      } else {
+        break;
+      }
+    } else {
+      current.add(c);
+    }
+  }
+  return out.isEmpty ? null : out;
+}

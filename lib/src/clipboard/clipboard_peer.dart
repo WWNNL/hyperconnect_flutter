@@ -8,15 +8,24 @@ import '../core/crypto.dart';
 
 const int clipboardPeerPort = 45654;
 const String clipboardPeerMulticast = '239.255.77.88';
+const int clipboardPeerMaxImageBytes = 32 * 1024 * 1024;
 
 /// LAN clipboard relay between HyperConnect Flutter instances on the same
 /// Xiaomi account. Text is encrypted with a key derived from the shared
 /// account certificate (lv2-cert.pem), so peers must be logged into the same
 /// account to decrypt it.
+class _PeerImageOffer {
+  final String fileName;
+  final String mime;
+  final Uint8List bytes;
+  _PeerImageOffer(this.fileName, this.mime, this.bytes);
+}
+
 class ClipboardPeerService {
   final List<int> _key;
   final String deviceName;
   final void Function(String text) onRemoteText;
+  final void Function(String fileName, String mime, Uint8List bytes)? onRemoteImage;
   final int port;
   RawDatagramSocket? _socket;
   StreamSubscription<RawSocketEvent>? _sub;
@@ -26,11 +35,18 @@ class ClipboardPeerService {
   final String peerId = hexLower(randomBytes(8));
   final Set<String> _seen = {};
   final List<String> _seenOrder = [];
+  String? _lastSourceAddress;
+
+  ServerSocket? _tcpServer;
+  int? _tcpPort;
+  final Map<String, _PeerImageOffer> _imageOffers = {};
+  final List<String> _imageOfferOrder = [];
 
   ClipboardPeerService({
     required List<int> key,
     required this.deviceName,
     required this.onRemoteText,
+    this.onRemoteImage,
     this.port = clipboardPeerPort,
   }) : _key = Uint8List.fromList(key);
 
@@ -76,10 +92,17 @@ class ClipboardPeerService {
           while (true) {
             final d = socket.receive();
             if (d == null) break;
+            _lastSourceAddress = d.address.address;
             _onDatagram(d.data);
           }
         }
       });
+      try {
+        final tcp = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+        _tcpServer = tcp;
+        _tcpPort = tcp.port;
+        tcp.listen(_handleTcpClient);
+      } catch (_) {}
       // Periodic hello helps peers know we exist, but clipboard packets are
       // broadcast directly without requiring discovery first.
       _announceTimer = Timer.periodic(const Duration(seconds: 15), (_) => _sendHello());
@@ -156,6 +179,18 @@ class ClipboardPeerService {
     if (from is! String || from == peerId) return;
     final type = msg['t'];
     if (type == 'hello') return;
+    if (type == 'img') {
+      final msgId = msg['msg'];
+      final port = msg['port'];
+      if (msgId is! String || port is! int) return;
+      if (_seen.contains(msgId)) return;
+      _remember(msgId);
+      final host = _lastSourceAddress;
+      if (host != null) {
+        unawaited(_fetchImage(host, port, msgId));
+      }
+      return;
+    }
     if (type != 'clip') return;
     final msgId = msg['msg'];
     final dataB64 = msg['data'];
@@ -177,6 +212,120 @@ class ClipboardPeerService {
     }
   }
 
+  Uint8List _sealJson(Map<String, dynamic> payload) {
+    final iv = randomBytes(12);
+    final plain = utf8.encode(jsonEncode(payload));
+    final sealed = aesGcmEncrypt(_key, iv, plain);
+    final frame = Uint8List(4 + 12 + sealed.length);
+    frame.setAll(0, u32be(12 + sealed.length));
+    frame.setAll(4, iv);
+    frame.setAll(16, sealed);
+    return frame;
+  }
+
+  Map<String, dynamic>? _openJson(List<int> frame) {
+    if (frame.length < 28) return null;
+    try {
+      final plain = aesGcmDecrypt(_key, frame.sublist(0, 12), frame.sublist(12));
+      final decoded = jsonDecode(utf8.decode(plain));
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Uint8List?> _readFrame(Stream<List<int>> stream) async {
+    final buffer = <int>[];
+    try {
+      await for (final chunk in stream.timeout(const Duration(seconds: 30))) {
+        buffer.addAll(chunk);
+        if (buffer.length < 4) continue;
+        final len = (buffer[0] << 24) | (buffer[1] << 16) | (buffer[2] << 8) | buffer[3];
+        if (len < 28 || len > clipboardPeerMaxImageBytes + 1024 * 1024) return null;
+        if (buffer.length >= 4 + len) {
+          return Uint8List.fromList(buffer.sublist(4, 4 + len));
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  void broadcastImage(String fileName, String mime, Uint8List bytes) {
+    final tcpPort = _tcpPort;
+    if (tcpPort == null || bytes.isEmpty || bytes.length > clipboardPeerMaxImageBytes) return;
+    final msgId = hexLower(randomBytes(12));
+    _imageOffers[msgId] = _PeerImageOffer(fileName, mime, Uint8List.fromList(bytes));
+    _imageOfferOrder.add(msgId);
+    while (_imageOfferOrder.length > 8) {
+      _imageOffers.remove(_imageOfferOrder.removeAt(0));
+    }
+    final packet = {
+      'hc': 1,
+      't': 'img',
+      'from': peerId,
+      'name': deviceName,
+      'msg': msgId,
+      'port': tcpPort,
+      'fileName': fileName,
+      'mime': mime,
+      'size': bytes.length,
+    };
+    _sendPacket(packet);
+    Timer(const Duration(milliseconds: 120), () {
+      if (!_disposed) _sendPacket(packet);
+    });
+  }
+
+  Future<void> _fetchImage(String host, int port, String msgId) async {
+    Socket? socket;
+    try {
+      socket = await Socket.connect(host, port, timeout: const Duration(seconds: 5));
+      socket.add(_sealJson({'hc': 1, 't': 'get', 'msg': msgId}));
+      await socket.flush();
+      final frame = await _readFrame(socket);
+      if (frame == null) return;
+      final resp = _openJson(frame);
+      if (resp == null) return;
+      final fileName = resp['fileName'];
+      final mime = resp['mime'];
+      final data = resp['data'];
+      if (fileName is! String || mime is! String || data is! String) return;
+      final bytes = base64.decode(data);
+      if (bytes.isEmpty || bytes.length > clipboardPeerMaxImageBytes) return;
+      onRemoteImage?.call(fileName, mime, Uint8List.fromList(bytes));
+    } catch (_) {
+      // Ignore unreachable peer.
+    } finally {
+      try {
+        socket?.destroy();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _handleTcpClient(Socket socket) async {
+    try {
+      final frame = await _readFrame(socket);
+      if (frame == null) return;
+      final req = _openJson(frame);
+      if (req == null || req['hc'] != 1 || req['t'] != 'get') return;
+      final msgId = req['msg'];
+      if (msgId is! String) return;
+      final offer = _imageOffers[msgId];
+      if (offer == null) return;
+      final resp = _sealJson({
+        'fileName': offer.fileName,
+        'mime': offer.mime,
+        'data': base64.encode(offer.bytes),
+      });
+      socket.add(resp);
+      await socket.flush();
+    } catch (_) {
+    } finally {
+      try {
+        socket.destroy();
+      } catch (_) {}
+    }
+  }
+
   Future<void> stop() async {
     _disposed = true;
     _announceTimer?.cancel();
@@ -187,5 +336,9 @@ class ClipboardPeerService {
       _socket?.close();
     } catch (_) {}
     _socket = null;
+    try {
+      await _tcpServer?.close();
+    } catch (_) {}
+    _tcpServer = null;
   }
 }

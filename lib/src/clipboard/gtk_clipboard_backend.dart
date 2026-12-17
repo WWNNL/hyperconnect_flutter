@@ -1,6 +1,9 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 
 import 'clipboard_backend.dart';
 
@@ -54,5 +57,59 @@ class GtkClipboardBackend implements ClipboardBackend {
   @override
   Future<void> writeText(String text) async {
     await _channel.invokeMethod<void>('writeText', {'text': text});
+  }
+
+  static Uint8List? _decodeToRgba(Uint8List bytes, int width, int height, img.Image decoded) {
+    final out = Uint8List(width * height * 4);
+    var off = 0;
+    for (var y = 0; y < height; y++) {
+      for (var x = 0; x < width; x++) {
+        final px = decoded.getPixel(x, y);
+        out[off++] = px.r.toInt();
+        out[off++] = px.g.toInt();
+        out[off++] = px.b.toInt();
+        out[off++] = px.a.toInt();
+      }
+    }
+    return out;
+  }
+
+  Future<void> _writeSvgWithWlCopy(Uint8List bytes) async {
+    try {
+      final proc = await Process.start('wl-copy', ['--type', 'image/svg+xml']);
+      proc.stdin.add(bytes);
+      await proc.stdin.close();
+      final code = await proc.exitCode;
+      if (code == 0) return;
+    } catch (_) {}
+    throw UnsupportedError('SVG clipboard write unavailable');
+  }
+
+  @override
+  Future<void> writeImage(String fileName, String mime, Uint8List bytes) async {
+    final decoded = img.decodeImage(bytes);
+    if (decoded != null) {
+      final rgba = _decodeToRgba(bytes, decoded.width, decoded.height, decoded);
+      final ok = await _channel.invokeMethod<bool>('writeImage', {
+        'width': decoded.width,
+        'height': decoded.height,
+        'rgba': rgba,
+      });
+      if (ok == true) return;
+      // Fallback for platforms/sessions where the GTK channel cannot write.
+      try {
+        final proc = await Process.start('wl-copy', ['--type', 'image/png']);
+        final png = Uint8List.fromList(img.encodePng(decoded));
+        proc.stdin.add(png);
+        await proc.stdin.close();
+        if (await proc.exitCode == 0) return;
+      } catch (_) {}
+      throw StateError('GTK clipboard image write failed');
+    }
+    if (mime == 'image/svg+xml' || fileName.toLowerCase().endsWith('.svg')) {
+      await _writeSvgWithWlCopy(bytes);
+      return;
+    }
+    throw UnsupportedError('unsupported image format');
   }
 }

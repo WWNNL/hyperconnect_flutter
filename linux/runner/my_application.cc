@@ -1,9 +1,11 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <gdk-pixbuf/gdk-pixbuf.h>
 #include <gio/gio.h>
 
 #include <cstdint>
+#include <cstring>
 #include <vector>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -138,6 +140,41 @@ static void clipboard_method_call_cb(FlMethodChannel* channel,
     g_autoptr(FlMethodResponse) response =
         FL_METHOD_RESPONSE(fl_method_success_response_new(result));
     fl_value_unref(result);
+    fl_method_call_respond(method_call, response, nullptr);
+  } else if (g_strcmp0(method, "writeImage") == 0) {
+    bool written = false;
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* w_val = fl_value_lookup_string(args, "width");
+      FlValue* h_val = fl_value_lookup_string(args, "height");
+      FlValue* rgba_val = fl_value_lookup_string(args, "rgba");
+      if (w_val != nullptr && h_val != nullptr && rgba_val != nullptr &&
+          fl_value_get_type(w_val) == FL_VALUE_TYPE_INT &&
+          fl_value_get_type(h_val) == FL_VALUE_TYPE_INT &&
+          fl_value_get_type(rgba_val) == FL_VALUE_TYPE_UINT8_LIST) {
+        int width = static_cast<int>(fl_value_get_int(w_val));
+        int height = static_cast<int>(fl_value_get_int(h_val));
+        const uint8_t* rgba = fl_value_get_uint8_list(rgba_val);
+        size_t rgba_len = fl_value_get_length(rgba_val);
+        if (width > 0 && height > 0 && rgba_len == static_cast<size_t>(width) * height * 4) {
+          GdkPixbuf* pix = gdk_pixbuf_new(GDK_COLORSPACE_RGB, TRUE, 8, width, height);
+          if (pix != nullptr) {
+            guchar* dst_pixels = gdk_pixbuf_get_pixels(pix);
+            int rowstride = gdk_pixbuf_get_rowstride(pix);
+            for (int y = 0; y < height; y++) {
+              memcpy(dst_pixels + y * rowstride, rgba + static_cast<size_t>(y) * width * 4,
+                     static_cast<size_t>(width) * 4);
+            }
+            GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+            gtk_clipboard_set_image(cb, pix);
+            g_object_unref(pix);
+            written = true;
+          }
+        }
+      }
+    }
+    g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(written)));
     fl_method_call_respond(method_call, response, nullptr);
   } else if (g_strcmp0(method, "writeText") == 0) {
     FlValue* args = fl_method_call_get_args(method_call);

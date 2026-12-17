@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
@@ -53,6 +54,7 @@ class AppRuntime {
   bool _clipPolling = false;
   int _lastClipCount = 0;
   String? _lastTextHash;
+  String? _lastImageHash;
 
   AppRuntime({
     String? dataDir,
@@ -167,6 +169,7 @@ class AppRuntime {
         key: key,
         deviceName: localDeviceName(),
         onRemoteText: _onPeerText,
+        onRemoteImage: _onPeerImage,
       );
       await service.start();
       _peerService = service;
@@ -197,9 +200,14 @@ class AppRuntime {
           await sessionManager.broadcastLocalClipboardContent(update.content);
           _peerService?.broadcastText(text);
           stderr.writeln('[hyperconnect] local clipboard changed: text (${utf8.encode(text).length} bytes)');
-        case ClipboardImage() || ClipboardFiles():
+        case ClipboardImage(:final name, :final bytes):
           await sessionManager.broadcastLocalClipboardContent(update.content);
-          stderr.writeln('[hyperconnect] local clipboard changed: ${update.content.runtimeType}');
+          await _broadcastLocalImageToPeers(name, 'image/png', bytes);
+          stderr.writeln('[hyperconnect] local clipboard changed: image (${bytes.length} bytes)');
+        case ClipboardFiles(:final paths):
+          await sessionManager.broadcastLocalClipboardContent(update.content);
+          await _broadcastLocalImageFileToPeers(paths);
+          stderr.writeln('[hyperconnect] local clipboard changed: files (${paths.length})');
         case ClipboardUnsupported():
           break;
       }
@@ -207,6 +215,63 @@ class AppRuntime {
       stderr.writeln('[hyperconnect] clipboard poll failed: $e');
     } finally {
       _clipPolling = false;
+    }
+  }
+
+  static String? _imageMimeForPath(String path) {
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.svg')) return 'image/svg+xml';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.bmp')) return 'image/bmp';
+    return null;
+  }
+
+  Future<void> _broadcastLocalImageToPeers(String fileName, String mime, Uint8List bytes) async {
+    final hash = hexLower(sha256Bytes(bytes));
+    if (hash == _lastImageHash) return;
+    _lastImageHash = hash;
+    _peerService?.broadcastImage(fileName, mime, bytes);
+  }
+
+  Future<void> _broadcastLocalImageFileToPeers(List<String> paths) async {
+    for (final path in paths) {
+      final mime = _imageMimeForPath(path);
+      if (mime == null) continue;
+      try {
+        final file = File(path);
+        if (!await file.exists()) continue;
+        final stat = await file.stat();
+        if (stat.size <= 0 || stat.size > clipboardPeerMaxImageBytes) continue;
+        final bytes = await file.readAsBytes();
+        final fileName = path.split(Platform.pathSeparator).last.split('/').last;
+        await _broadcastLocalImageToPeers(fileName, mime, bytes);
+        return;
+      } catch (_) {}
+    }
+  }
+
+  void _onPeerImage(String fileName, String mime, Uint8List bytes) {
+    unawaited(_applyRemoteClipboardImage(fileName, mime, bytes));
+  }
+
+  Future<void> _applyRemoteClipboardImage(
+    String fileName,
+    String mime,
+    Uint8List bytes,
+  ) async {
+    if (bytes.isEmpty) return;
+    final hash = hexLower(sha256Bytes(bytes));
+    if (hash == _lastImageHash) return;
+    try {
+      final seq = await clipboard.writeRemoteImage(fileName, mime, bytes);
+      _lastClipCount = seq;
+      _lastImageHash = hash;
+      stderr.writeln('[hyperconnect] received clipboard image from LAN peer: $fileName ($mime, ${bytes.length} bytes)');
+    } catch (e) {
+      stderr.writeln('[hyperconnect] apply remote clipboard image failed: $e');
     }
   }
 

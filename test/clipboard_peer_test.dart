@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hyperconnect_flutter/src/clipboard/clipboard_backend.dart';
@@ -51,6 +52,26 @@ void main() {
       backendB.setText(markerB);
       await waitFor(() => backendA.text == markerB);
       expect(backendA.text, markerB);
+
+      // Image file formats: jpg / svg / gif copied as files on A.
+      final samples = <String, Uint8List>{
+        'photo.jpg': Uint8List.fromList([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]),
+        'vector.svg': Uint8List.fromList('<svg xmlns="http://www.w3.org/2000/svg"/>'.codeUnits),
+        'anim.gif': Uint8List.fromList('GIF89a-test'.codeUnits),
+      };
+      for (final entry in samples.entries) {
+        final file = File('${root.path}/${entry.key}');
+        await file.writeAsBytes(entry.value);
+        backendA.setFiles([file.path]);
+        await waitFor(() => backendB.writtenImages.any((w) => w.fileName == entry.key));
+        final got = backendB.writtenImages.firstWhere((w) => w.fileName == entry.key);
+        expect(got.bytes, entry.value);
+        expect(got.mime, entry.key.endsWith('.jpg')
+            ? 'image/jpeg'
+            : entry.key.endsWith('.svg')
+                ? 'image/svg+xml'
+                : 'image/gif');
+      }
     } finally {
       await a?.stop();
       await b?.stop();

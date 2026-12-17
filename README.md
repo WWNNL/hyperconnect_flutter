@@ -15,7 +15,7 @@ Rust 守护进程 `mi-continuity-linux` 的部分核心能力，协议常量、�
 | 账号与设备证书 | 小米账号 `passToken → miconnect serviceToken` 登录、**扫码登录**（`longPolling/loginUrl` 获取二维码 → 长轮询扫码确认 → `passToken`/`ssecurity`/`location` → STS `clientSign` 换取 `serviceToken` → 自动申请证书）、加密 API 请求（AES-256-GCM + SHA-256 签名）、P-256 设备密钥/CSR 生成、`lv2-cert.pem` / `device-cert.pem` 证书申请、会话缓存与原子持久化（0600） |
 | 局域网设备发现 | 手写 DNS/mDNS 编解码（压缩指针、PTR/SRV/TXT/A、单题 QDCOUNT=1、QU 0x8001 单播探测）、`_lyra-mdns._udp` AppData 解析、`_adb-tls-connect/_pairing` SRV 发现、多网卡过滤（loopback / 169.254/16 / 198.18/15 / TUN）、20s/30s TTL、`last-endpoints.json` 缓存与回退 |
 | 小米互传 | `miLyraShareTransfer` 完整链路：Lyra 握手后的 file channel 协商、Express/SDK TLV 帧、manifest/accept/stream offer/stream begin/result/completion、KCP 事件通道（conv 0x12345678）、独立 TCP 数据通道（AES-128-GCM 记录 + TLV footer）、流式落盘（临时文件 + 校验 + hardlink 原子发布 + 重名处理）、双向互传与进度/取消/拒绝状态机 |
-| 跨设备剪贴板 | `message_center` 文本/文件公告编解码（≤3072 字节文本、图片/文件公告、序列号 1..127 轮转）、`clipboard_files` Offer（元数据/文件请求响应、图片快照、指纹复检、16KiB 分块）、350ms 轮询、摘要去重、回环抑制；支持文本、RGBA 图片（PNG 编码）、X11 文件 URI 列表；**KDE Wayland 通过 Klipper D-Bus (`org.kde.klipper.klipper`) 读写剪贴板**，避免后台 GTK/XWayland 读到旧内容或无法写入；**PC↔PC 剪贴板同步**：同一小米账号下的多个桌面实例通过 LAN（UDP 45654 广播/组播 239.255.77.88）直接互传文本，AES-256-GCM 密钥由账号 `lv2-cert.pem` 派生，任一节点（PC 或手机）复制文本后其余节点自动同步 |
+| 跨设备剪贴板 | `message_center` 文本/文件公告编解码（≤3072 字节文本、图片/文件公告、序列号 1..127 轮转）、`clipboard_files` Offer（元数据/文件请求响应、图片快照、指纹复检、16KiB 分块）、350ms 轮询、摘要去重、回环抑制；支持文本、RGBA 图片（PNG 编码）、X11 文件 URI 列表；**KDE Wayland 通过 Klipper D-Bus (`org.kde.klipper.klipper`) 读写剪贴板**，避免后台 GTK/XWayland 读到旧内容或无法写入；**PC↔PC 剪贴板同步**：同一小米账号下的多个桌面实例通过 LAN（UDP 45654 广播/组播 + 随机端口 TCP）直接互传文本与图片（PNG/JPG/GIF/SVG/WebP/BMP，≤32MiB），AES-256-GCM 密钥由账号 `lv2-cert.pem` 派生；支持从文件管理器复制图片文件（Windows CF_HDROP、macOS file URL、Linux text/uri-list）按原始格式同步，接收端写入系统剪贴板 |
 | 应用内配对 | ADB 工具解析、`adb devices` / `adb mdns services` 解析、`adb pair`、`adb connect`、遗留端口 5555 回退、5s 配对轮询、IP/端口校验、配对提示（candidateIps / pairingAddrs / adbReady）、手动 IP 单播探测 |
 | 断连检测与状态细分 | Lyra 20s 认证超时、4s KCP ping、10s 无活动/6s 未确认断连、mDNS 20s / ADB 30s TTL、会话 2s→20s 指数退避、设备列表按 id 去重排序、`adbReady` 全局/IP 细分、`connectionState` / `adbState` / `statusLabel` / capabilities |
 | RPC 接口面 | Unix Socket JSON-RPC 2.0（4 字节大端长度帧，16MiB 上限，0600 权限，多客户端，事件广播）：账号、设备、互传、剪贴板、配对、设置与系统状态 |
@@ -156,7 +156,7 @@ Windows 适配内容：
 - 文件落盘：`CreateHardLinkW` 实现原子不覆盖发布；跳过 POSIX `chmod`
 - 网络：mDNS / LAN 剪贴板同步在 Windows 上禁用 `reusePort` 并回退绑定；网卡枚举回退 `NetworkInterface.list`
 - ADB：自动查找 `adb.exe`（`%LOCALAPPDATA%\Android\Sdk\platform-tools`、PATH 等）
-- 当前 Windows/macOS 剪贴板后端支持文本与电脑→手机图片同步（手机→电脑图片与文件复制互通仍未实现，与 Linux 端一致）；PC↔PC 同步目前仅文本，走相同 UDP 45654 加密协议
+- 当前 Windows/macOS/Linux 剪贴板后端均支持文本与图片（电脑→手机、PC↔PC：PNG/JPG/GIF/SVG 等）；手机→电脑图片/文件仍未实现；PC↔PC 图片优先按原始文件字节同步，接收端 Windows/macOS 会按目标平台写入剪贴板（SVG 在 Linux 走 wl-copy `image/svg+xml`，Windows 写临时文件 CF_HDROP + SVG 格式，macOS 写 `public.svg-image`）
 
 > 本 Linux 开发机无法实际编译/运行 Windows 产物，`windows/` runner 与 Windows 专用代码仅通过 `flutter analyze` 与 Linux 测试验证；首次在 Windows 上构建若遇到环境/API 报错，可发我编译输出继续修。
 
@@ -223,7 +223,7 @@ flutter analyze
 flutter test
 ```
 
-共 69 个测试，覆盖：
+共 72 个测试，覆盖：
 
 - `test/core_test.dart`：wire/TLV/crypto/DER/CSR 验签、私有文件 0600 原子写入
 - `test/account_test.dart`：passToken 登录、clientSign、加密 API 请求/响应、证书申请、会话缓存复用
@@ -233,7 +233,7 @@ flutter test
 - `test/handshake_test.dart`：sync 请求结构、networking probe 设备/服务、完整 ECDH+证书+Finished 握手与会话密钥派生
 - `test/transfer_test.dart`：SDK 帧 hex 向量、bulk 加解密、流 offer/manifest、文件落盘安全/冲突、TCP 记录加解密
 - `test/clipboard_test.dart`：message_center 文本/公告、Offer 请求响应、去重/图片 PNG/文件 URI 解析
-- `test/clipboard_peer_test.dart`：两个 AppRuntime 实例之间通过 LAN 对等同步双向文本
+- `test/clipboard_peer_test.dart`：两个 AppRuntime 实例之间通过 LAN 对等同步双向文本，以及 jpg / svg / gif 图片文件同步
 - `test/file_channel_test.dart`：通道控制帧、PortBinding 校验、通道凭证签名、FileReceiver 完整接收 manifest→stream→落盘流程
 - `test/pairing_devices_test.dart`：adb 输出解析、配对/连接流程（假 adb runner）、设备列表/状态细分/adbReady
 - `test/rpc_runtime_test.dart`：RPC 帧/权限/错误/事件广播、AppRuntime 方法与事件集成
