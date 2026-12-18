@@ -65,7 +65,7 @@ class MacClipboardBackend implements ClipboardBackend {
     }
   }
 
-  static String _readImageJxaFor(String outPath) {
+  static String _readClipboardJxaFor(String outPath) {
     final escaped = outPath.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
     return '''
 ObjC.import('AppKit');
@@ -78,8 +78,32 @@ function isNil(x) {
   } catch (e) {}
   return false;
 }
-try {
+function readClipboard() {
   var pb = \$.NSPasteboard.generalPasteboard;
+  var urls = pb.readObjectsForClassesOptions(\$([\$.NSURL]), \$({}));
+  var files = [];
+  if (!isNil(urls)) {
+    var count = urls.count;
+    for (var i = 0; i < count; i++) {
+      var u = urls.objectAtIndex(i);
+      if (!isNil(u)) {
+        var up = u.path;
+        if (!isNil(up)) {
+          var pd = up.dataUsingEncoding(\$.NSUTF8StringEncoding);
+          if (!isNil(pd)) files.push(pd.base64EncodedStringWithOptions(0).js);
+        }
+      }
+    }
+  }
+  if (files.length > 0) return {type: 'files', files: files};
+  var s = pb.stringForType('public.utf8-plain-text');
+  if (isNil(s)) s = pb.stringForType('NSStringPboardType');
+  if (!isNil(s)) {
+    var textData = s.dataUsingEncoding(\$.NSUTF8StringEncoding);
+    if (!isNil(textData)) {
+      return {type: 'text', data: textData.base64EncodedStringWithOptions(0).js};
+    }
+  }
   var data = pb.dataForType('public.png');
   if (isNil(data)) {
     var tiff = pb.dataForType('public.tiff');
@@ -90,116 +114,82 @@ try {
       }
     }
   }
-  if (isNil(data)) {
-    'none';
-  } else {
-    data.writeToFileAtomically('$escaped', true) ? 'ok' : 'fail';
+  if (!isNil(data)) {
+    if (data.writeToFileAtomically('$escaped', true)) return {type: 'image'};
   }
-} catch (e) {
-  'error';
-}
-''';
-  }
-
-  Future<ClipboardReadResult> _readImage() async {
-    Directory? tempDir;
-    try {
-      tempDir = await Directory.systemTemp.createTemp('hc-clip-read-');
-      final outPath = '${tempDir.path}/clip.png';
-      final r = await _runCmd('/usr/bin/osascript', [
-        '-l',
-        'JavaScript',
-        '-e',
-        _readImageJxaFor(outPath),
-      ]);
-      if (r == null || r.exitCode != 0) return const ClipboardReadResult();
-      final out = r.stdout.trim();
-      if (out != 'ok') return const ClipboardReadResult();
-      final file = File(outPath);
-      if (!await file.exists()) return const ClipboardReadResult();
-      final bytes = await file.readAsBytes();
-      if (bytes.isEmpty || bytes.length > 32 * 1024 * 1024) {
-        return const ClipboardReadResult();
-      }
-      return ClipboardReadResult(imagePng: Uint8List.fromList(bytes));
-    } catch (_) {
-      return const ClipboardReadResult();
-    } finally {
-      try {
-        await tempDir?.delete(recursive: true);
-      } catch (_) {}
-    }
-  }
-
-  static const String _readFilesJxa = r'''
-ObjC.import('AppKit');
-function isNil(x) {
-  if (!x) return true;
-  try {
-    var n = x.isNil;
-    if (typeof n === 'function') return !!n.call(x);
-    if (typeof n === 'boolean') return n;
-  } catch (e) {}
-  return false;
+  return {type: 'none'};
 }
 try {
-  var pb = $.NSPasteboard.generalPasteboard;
-  var urls = pb.readObjectsForClassesOptions($([$.NSURL]), $({}));
-  var out = [];
-  if (!isNil(urls)) {
-    var count = urls.count;
-    for (var i = 0; i < count; i++) {
-      var u = urls.objectAtIndex(i);
-      if (!isNil(u)) {
-        var up = u.path;
-        if (!isNil(up)) out.push(up.js);
-      }
-    }
-  }
-  JSON.stringify({files: out});
+  JSON.stringify(readClipboard());
 } catch (e) {
-  JSON.stringify({files: []});
+  JSON.stringify({type: 'none'});
 }
 ''';
-
-  Future<List<String>?> _readFiles() async {
-    try {
-      final r = await _runCmd('/usr/bin/osascript', const [
-        '-l',
-        'JavaScript',
-        '-e',
-        _readFilesJxa,
-      ]);
-      if (r == null || r.exitCode != 0) return null;
-      final out = r.stdout.trim();
-      if (out.isEmpty) return null;
-      final decoded = jsonDecode(out);
-      if (decoded is! Map<String, dynamic>) return null;
-      final files = decoded['files'];
-      if (files is! List) return null;
-      final result = files
-          .whereType<String>()
-          .where((f) => f.isNotEmpty)
-          .toList();
-      return result.isEmpty ? null : result;
-    } catch (_) {
-      return null;
-    }
   }
 
   @override
   Future<ClipboardReadResult> read() async {
-    final files = await _readFiles();
-    if (files != null && files.isNotEmpty) {
-      return ClipboardReadResult(files: files);
-    }
+    final outPath =
+        '${Directory.systemTemp.path}${Platform.pathSeparator}hc-clip-read-$pid.png';
     try {
-      final r = await _runCmd('/usr/bin/pbpaste', const []);
-      if (r != null && r.exitCode == 0) {
-        if (r.stdout.isNotEmpty) return ClipboardReadResult(text: r.stdout);
+      final r = await _runCmd('/usr/bin/osascript', [
+        '-l',
+        'JavaScript',
+        '-e',
+        _readClipboardJxaFor(outPath),
+      ]);
+      if (r == null || r.exitCode != 0) return const ClipboardReadResult();
+      final out = r.stdout.trim();
+      if (out.isEmpty) return const ClipboardReadResult();
+      final decoded = jsonDecode(out);
+      if (decoded is! Map<String, dynamic>) {
+        return const ClipboardReadResult();
       }
-    } catch (_) {}
-    return _readImage();
+      final type = decoded['type'];
+      if (type == 'files') {
+        final files = decoded['files'];
+        if (files is List) {
+          final result = <String>[];
+          for (final item in files) {
+            if (item is! String || item.isEmpty) continue;
+            try {
+              final path = utf8.decode(base64.decode(item));
+              if (path.isNotEmpty) result.add(path);
+            } catch (_) {}
+          }
+          if (result.isNotEmpty) return ClipboardReadResult(files: result);
+        }
+        return const ClipboardReadResult();
+      }
+      if (type == 'text') {
+        final data = decoded['data'];
+        if (data is String && data.isNotEmpty) {
+          final bytes = base64.decode(data);
+          if (bytes.isNotEmpty && bytes.length <= 4 * 1024 * 1024) {
+            return ClipboardReadResult(
+              text: utf8.decode(bytes, allowMalformed: true),
+            );
+          }
+        }
+        return const ClipboardReadResult();
+      }
+      if (type == 'image') {
+        final file = File(outPath);
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          try {
+            await file.delete();
+          } catch (_) {}
+          if (bytes.isNotEmpty && bytes.length <= 32 * 1024 * 1024) {
+            return ClipboardReadResult(imagePng: Uint8List.fromList(bytes));
+          }
+        }
+        return const ClipboardReadResult();
+      }
+      return const ClipboardReadResult();
+    } catch (_) {
+      return const ClipboardReadResult();
+    }
   }
 
   Future<bool> _runSetPasteboardJxa({
@@ -351,6 +341,7 @@ try {
 
   @override
   Future<void> writeText(String text) async {
+    if (await _writeTextJxa(text)) return;
     final r = await _runCmd(
       '/usr/bin/pbcopy',
       const [],
