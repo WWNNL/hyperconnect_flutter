@@ -201,6 +201,15 @@ void main() {
         switcher.setDeviceType(99),
         throwsA(isA<FormatException>()),
       );
+      await expectLater(
+        switcher.setDeviceType(3),
+        throwsA(isA<FormatException>()),
+      );
+      await expectLater(
+        switcher.setDeviceType(5),
+        throwsA(isA<FormatException>()),
+      );
+      expect(switcher.deviceType, 14);
       await switcher.dispose();
     } finally {
       await dir.delete(recursive: true);
@@ -257,6 +266,84 @@ void main() {
         expect(manager.certsReady, isTrue);
         expect(transport.requests.length, 2);
         expect(File('${dir.path}/lv2-cert.pem').readAsStringSync(), 'LV2-NEW');
+        expect(
+          File('${dir.path}/device-cert.pem').readAsStringSync(),
+          'DEV-NEW',
+        );
+        await manager.dispose();
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    },
+  );
+
+  test(
+    'legacy unsupported device type falls back to PC and reissues certs',
+    () async {
+      final dir = await Directory.systemTemp.createTemp('hc-account-legacy-');
+      try {
+        await File('${dir.path}/session.json').writeAsString(
+          jsonEncode({
+            'sid': 'miconnect',
+            'userId': userId,
+            'cUserId': 'c-user-1',
+            'ssecurity': ssecurity,
+            'serviceToken': 'cached-svc-token',
+          }),
+        );
+        await File('${dir.path}/lv2-cert.pem').writeAsString('LV2-OLD');
+        await File('${dir.path}/device-cert.pem').writeAsString('DEV-OLD');
+        await File('${dir.path}/device-type.txt').writeAsString('5');
+        final requestedTypes = <int>[];
+        final transport = MockHttpTransport([
+          (req) async => HttpResponseData(
+            status: 200,
+            body: encryptedApiResponse(
+              ssecurity,
+              jsonEncode({
+                'code': 0,
+                'result': {'cert': 'LV2-NEW'},
+              }),
+              req,
+            ),
+            setCookies: const [],
+          ),
+          (req) async {
+            final form = Uri.splitQueryString(utf8.decode(req.body!));
+            final nonce = b64StdDecode(form['_nonce']!);
+            final key = sha256Bytes([...b64StdDecode(ssecurity), ...nonce]);
+            final data = b64StdDecode(form['data']!);
+            final plain = aesGcmDecrypt(
+              key,
+              data.sublist(0, 12),
+              data.sublist(12),
+            );
+            final body = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
+            requestedTypes.add(body['deviceType'] as int);
+            return HttpResponseData(
+              status: 200,
+              body: encryptedApiResponse(
+                ssecurity,
+                jsonEncode({
+                  'code': 0,
+                  'result': {'cert': 'DEV-NEW'},
+                }),
+                req,
+              ),
+              setCookies: const [],
+            );
+          },
+        ]);
+        final manager = AccountManager(dataDir: dir.path, http: transport);
+        expect(await manager.restoreCachedSession(), isTrue);
+        expect(manager.deviceType, 4);
+        expect(manager.needsCertificateReissue, isTrue);
+        expect(manager.certsReady, isFalse);
+        expect(File('${dir.path}/device-type.txt').readAsStringSync(), '4');
+        await manager.reissueCertificatesIfNeeded();
+        expect(requestedTypes, [4]);
+        expect(manager.needsCertificateReissue, isFalse);
+        expect(manager.certsReady, isTrue);
         expect(
           File('${dir.path}/device-cert.pem').readAsStringSync(),
           'DEV-NEW',

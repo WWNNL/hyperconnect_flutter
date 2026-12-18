@@ -25,6 +25,7 @@ class AccountManager {
   AccountSession? session;
   bool certsReady = false;
   String? certsError;
+  bool needsCertificateReissue = false;
   bool _enrolling = false;
 
   AccountManager({
@@ -88,39 +89,60 @@ class AccountManager {
           passToken = savedToken.trim();
         }
       } catch (_) {}
-      var restoredType = false;
+      int? savedType;
       try {
-        final savedType = await readFileStringIfExists(_deviceTypePath);
-        final parsed = savedType == null
-            ? null
-            : int.tryParse(savedType.trim());
-        if (parsed != null && supportedXiaomiDeviceTypes.contains(parsed)) {
-          deviceType = parsed;
-          restoredType = true;
-        }
+        final saved = await readFileStringIfExists(_deviceTypePath);
+        savedType = saved == null ? null : int.tryParse(saved.trim());
       } catch (_) {}
-      if (!restoredType) {
-        try {
-          final certPem = await readFileStringIfExists(
-            p.join(dataDir, 'device-cert.pem'),
-          );
-          if (certPem != null) {
-            final cert = parseX509Pem(certPem);
-            if (cert.commonNames.length == 1) {
-              final parts = cert.commonNames.single.split('.');
-              if (parts.length == 4) {
-                final parsed = int.tryParse(parts[3]);
-                if (parsed != null &&
-                    supportedXiaomiDeviceTypes.contains(parsed)) {
-                  deviceType = parsed;
-                }
+      int? certType;
+      var certTypeParsed = false;
+      try {
+        final certPem = await readFileStringIfExists(
+          p.join(dataDir, 'device-cert.pem'),
+        );
+        if (certPem != null) {
+          final cert = parseX509Pem(certPem);
+          if (cert.commonNames.length == 1) {
+            final parts = cert.commonNames.single.split('.');
+            if (parts.length == 4) {
+              final parsed = int.tryParse(parts[3]);
+              if (parsed != null) {
+                certType = parsed;
+                certTypeParsed = true;
               }
             }
           }
+        }
+      } catch (_) {}
+      final savedSupported =
+          savedType != null && supportedXiaomiDeviceTypes.contains(savedType);
+      final certSupported =
+          certType != null && supportedXiaomiDeviceTypes.contains(certType);
+      var needsReissue = false;
+      var typeChanged = false;
+      if (savedSupported) {
+        deviceType = savedType;
+      } else if (certSupported) {
+        deviceType = certType;
+        typeChanged = true;
+      } else {
+        deviceType = xiaomiDeviceTypePc;
+        if (savedType != null || certType != null) {
+          typeChanged = true;
+          needsReissue = true;
+        }
+      }
+      if (certTypeParsed && (!certSupported || certType != deviceType)) {
+        needsReissue = true;
+      }
+      if (typeChanged) {
+        try {
+          await privateSaveString(_deviceTypePath, '$deviceType');
         } catch (_) {}
       }
-      certsReady = true;
-      certsError = null;
+      needsCertificateReissue = needsReissue;
+      certsReady = !needsReissue;
+      certsError = needsReissue ? '设备类型已更新，正在重新签发证书' : null;
       _emit();
       return true;
     } catch (_) {
@@ -203,6 +225,13 @@ class AccountManager {
     if (!certsReady) {
       throw StateError(certsError ?? '刷新证书失败');
     }
+  }
+
+  /// Re-issues certificates when a legacy/unsupported device type was
+  /// previously persisted (for example type 3/5) so peers can discover us.
+  Future<void> reissueCertificatesIfNeeded() async {
+    if (!needsCertificateReissue || !loggedIn) return;
+    await _enroll(force: true);
   }
 
   Future<void> setDeviceType(int type) async {
@@ -294,6 +323,7 @@ class AccountManager {
       session = credential;
       certsReady = true;
       certsError = null;
+      needsCertificateReissue = false;
       _emit();
     } catch (e) {
       certsReady = false;

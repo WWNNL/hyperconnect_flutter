@@ -157,6 +157,9 @@ class AppRuntime {
     }
     sessionManager.deviceName = _deviceName;
     await account.restoreCachedSession();
+    if (account.needsCertificateReissue) {
+      unawaited(account.reissueCertificatesIfNeeded());
+    }
     await _maybeStartPeerService();
     if (enableRpc) {
       rpcServer = RpcServer(

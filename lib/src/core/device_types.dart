@@ -1,18 +1,16 @@
-/// Xiaomi Lyra / HyperConnect device type codes.
+/// Xiaomi Lyra / HyperConnect device type codes recognized by phones.
 const int xiaomiDeviceTypePhone = 1;
 const int xiaomiDeviceTypePad = 2;
-const int xiaomiDeviceTypePadLarge = 3;
 const int xiaomiDeviceTypeWindowsPc = 4;
-const int xiaomiDeviceTypeComputer = 5;
 const int xiaomiDeviceTypeMac = 14;
 
-/// All selectable desktop identity types exposed in the UI.
+/// All selectable desktop identity types exposed in the UI. Other numeric
+/// values (such as 3 or 5) are not recognized by HyperOS peers and must not
+/// be advertised.
 const List<int> supportedXiaomiDeviceTypes = [
   xiaomiDeviceTypePhone,
   xiaomiDeviceTypePad,
-  xiaomiDeviceTypePadLarge,
   xiaomiDeviceTypeWindowsPc,
-  xiaomiDeviceTypeComputer,
   xiaomiDeviceTypeMac,
 ];
 
