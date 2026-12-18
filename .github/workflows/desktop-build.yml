@@ -16,13 +16,19 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libx11-dev libxi-dev
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libx11-dev libxi-dev rpm
       - run: flutter pub get
       - run: flutter build linux --release
+      - name: Build portable and installer packages
+        run: bash packaging/linux/build_packages.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: hyperconnect_flutter-linux
-          path: build/linux/x64/release/bundle/
+          name: hyperconnect_flutter-linux-portable
+          path: dist/linux/portable/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hyperconnect_flutter-linux-installer
+          path: dist/linux/installer/*
 
   windows:
     runs-on: windows-latest
@@ -33,10 +39,19 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter build windows --release
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Build portable and installer packages
+        shell: pwsh
+        run: ./packaging/windows/build_packages.ps1
       - uses: actions/upload-artifact@v7
         with:
-          name: hyperconnect_flutter-windows
-          path: build/windows/x64/runner/Release/
+          name: hyperconnect_flutter-windows-portable
+          path: dist/windows/portable/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hyperconnect_flutter-windows-installer
+          path: dist/windows/installer/*
 
   macos:
     runs-on: macos-latest
@@ -47,7 +62,13 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter build macos --release
+      - name: Build portable and installer packages
+        run: bash packaging/macos/build_packages.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: hyperconnect_flutter-macos
-          path: build/macos/Build/Products/Release/hyperconnect_flutter.app
+          name: hyperconnect_flutter-macos-portable
+          path: dist/macos/portable/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hyperconnect_flutter-macos-installer
+          path: dist/macos/installer/*

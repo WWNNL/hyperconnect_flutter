@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=HyperConnect
+Comment=Xiaomi HyperConnect desktop client
+Exec=/opt/hyperconnect-flutter/hyperconnect_flutter
+Icon=hyperconnect-flutter
+Terminal=false
+Categories=Network;Utility;
+StartupWMClass=hyperconnect_flutter

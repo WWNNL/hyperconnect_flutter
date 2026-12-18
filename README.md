@@ -130,7 +130,20 @@ flutter build macos --release
 产物：`build/macos/Build/Products/Release/hyperconnect_flutter.app`。
 
 macOS 剪贴板支持文本（`pbpaste`/`pbcopy`）与图片（`osascript` JXA 读取 NSPasteboard 的 PNG/TIFF 并转 PNG，电脑→手机图片同步复用 universalClipboard Offer 通道）。
-GitHub Actions 工作流 `.github/workflows/desktop-build.yml` 会在推送 `main` 或手动触发时同时构建 **Linux / Windows / macOS** 三个平台的 release 包并在 Actions 页面提供下载。
+GitHub Actions 工作流 `.github/workflows/desktop-build.yml` 会在推送 `main` 或手动触发时同时构建 **Linux / Windows / macOS** 三个平台，并在 Actions 页面提供每个平台的**便携版**和**安装版**下载：
+
+| 平台 | 便携版 | 安装版 |
+|---|---|---|
+| Linux x64 | `hyperconnect_flutter-<版本>-linux-x64-portable.tar.gz`（解压即用） | `.deb`（Debian/Ubuntu）与 `.rpm`（Fedora/Bazzite） |
+| Windows x64 | `hyperconnect_flutter-<版本>-windows-x64-portable.zip`（解压运行 exe） | Inno Setup 安装程序 `...-windows-x64-setup.exe` |
+| macOS | `hyperconnect_flutter-<版本>-macos-portable.zip`（`.app`） | `.dmg`（拖入 Applications）与 `.pkg`（安装到 /Applications） |
+
+本地构建 Linux 安装包（需要 dpkg-deb 与 rpmbuild）：
+```bash
+bash packaging/linux/build_packages.sh
+# 产物位于 dist/linux/{portable,installer}/
+```
+Windows 打包脚本为 `packaging/windows/build_packages.ps1`（需要 Inno Setup），macOS 为 `packaging/macos/build_packages.sh`（使用系统自带 ditto/hdiutil/pkgbuild）。
 
 ### 3) Flutter Windows 桌面 App
 
