@@ -130,7 +130,17 @@ flutter build macos --release
 产物：`build/macos/Build/Products/Release/hyperconnect_flutter.app`。
 
 macOS 剪贴板支持文本（`pbpaste`/`pbcopy`）与图片（`osascript` JXA 读取 NSPasteboard 的 PNG/TIFF 并转 PNG，电脑→手机图片同步复用 universalClipboard Offer 通道）。
-GitHub Actions 工作流 `.github/workflows/desktop-build.yml` 会在推送 `main` 或手动触发时同时构建 **Linux / Windows / macOS** 三个平台，并在 Actions 页面提供每个平台的**便携版**和**安装版**下载：
+GitHub Actions 工作流 `.github/workflows/desktop-build.yml` 会在推送 `main` 或手动触发时同时构建 **Linux / Windows / macOS** 三个平台，并在 Actions 页面提供每个平台的**便携版**和**安装版**下载；推送 `v*` 版本标签时还会自动创建 GitHub Release，并附带 `update.json` 与 `SHA256SUMS`：
+
+```bash
+# 发布新版本：先更新 pubspec.yaml 的 version（如 0.2.0+1）并提交，然后打标签推送
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+- 标签必须与 `pubspec.yaml` 的版本前缀一致（`v0.2.0` ↔ `0.2.0+1`），否则 Release 任务会失败；
+- 清单地址：`https://github.com/WWNNL/hyperconnect_flutter/releases/latest/download/update.json`；
+- 每个平台产物包含文件名、下载 URL、大小和 SHA-256，可用于后续应用内更新检测。
 
 | 平台 | 便携版 | 安装版 |
 |---|---|---|
