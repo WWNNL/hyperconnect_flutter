@@ -72,7 +72,7 @@ class _HyperConnectAppState extends State<HyperConnectApp> {
         title: const Text('关闭窗口'),
         content: const Text(
           '要退出程序，还是隐藏到系统托盘继续在后台运行？\n'
-          '本次选择会被记住，可在托盘右键菜单中选择「恢复关闭时询问」重新设置。',
+          '本次选择会被记住，可随时在右上角「设置」中修改。',
         ),
         actions: [
           TextButton(

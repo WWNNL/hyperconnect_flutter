@@ -85,8 +85,6 @@ class DesktopShell {
     }
   }
 
-  Future<void> _resetPreference() => setPreference(null);
-
   Future<void> _initTray() async {
     try {
       final tray = TrayIcon.create();
@@ -104,7 +102,6 @@ class DesktopShell {
         _addMenuItem(menu, '显示主窗口', _showWindow);
         _addMenuItem(menu, '隐藏到托盘', _hideWindow);
         menu.addSeparator();
-        _addMenuItem(menu, '恢复关闭时询问', _resetPreference);
         _addMenuItem(menu, '退出程序', _exitApp);
         tray.setContextMenu(menu);
       }
