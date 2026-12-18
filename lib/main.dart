@@ -1146,29 +1146,36 @@ class _RuntimePageState extends State<RuntimePage> {
           ],
         ),
         actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 2),
-            child: Tooltip(
-              message: _connected ? '后台服务已连接' : '后台服务未连接',
-              child: Container(
-                width: 9,
-                height: 9,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: _connected ? Colors.green : Colors.orange,
-                ),
-              ),
-            ),
-          ),
           IconButton(
             tooltip: '设置',
             icon: const Icon(Icons.settings_outlined),
             onPressed: _showSettingsDialog,
           ),
           IconButton(
-            tooltip: '诊断信息',
-            icon: const Icon(Icons.monitor_heart_outlined),
+            tooltip: _connected ? '诊断信息 · 后台服务已连接' : '诊断信息 · 后台服务未连接',
             onPressed: _showDiagnostics,
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.monitor_heart_outlined),
+                Positioned(
+                  right: -1,
+                  top: -1,
+                  child: Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: _connected ? Colors.green : Colors.orange,
+                      border: Border.all(
+                        color: Theme.of(context).colorScheme.surface,
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(width: 8),
         ],
