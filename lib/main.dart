@@ -10,6 +10,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'desktop_shell.dart';
 import 'src/clipboard/gtk_clipboard_backend.dart';
 import 'src/clipboard/macos_clipboard_backend.dart';
 import 'src/clipboard/windows_clipboard_backend.dart';
@@ -29,21 +30,90 @@ Future<void> main() async {
   runApp(HyperConnectApp(runtime: runtime));
 }
 
-class HyperConnectApp extends StatelessWidget {
+class HyperConnectApp extends StatefulWidget {
   final AppRuntime runtime;
   const HyperConnectApp({super.key, required this.runtime});
 
   @override
+  State<HyperConnectApp> createState() => _HyperConnectAppState();
+}
+
+class _HyperConnectAppState extends State<HyperConnectApp> {
+  final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+  DesktopShell? _shell;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initShell());
+  }
+
+  Future<void> _initShell() async {
+    final shell = DesktopShell(
+      dataDir: widget.runtime.dataDir,
+      askClose: _askClose,
+    );
+    try {
+      await shell.init();
+    } catch (e) {
+      stderr.writeln('[hyperconnect] desktop shell init failed: $e');
+    }
+    if (!mounted) {
+      await shell.dispose();
+      return;
+    }
+    _shell = shell;
+  }
+
+  Future<CloseChoice?> _askClose() async {
+    final navigator = _navigatorKey.currentState;
+    final context = navigator?.overlay?.context ?? navigator?.context;
+    if (context == null) return null;
+    return showDialog<CloseChoice>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Text('关闭窗口'),
+        content: const Text(
+          '要退出程序，还是隐藏到系统托盘继续在后台运行？\n'
+          '本次选择会被记住，可在托盘右键菜单中选择「恢复关闭时询问」重新设置。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(CloseChoice.tray),
+            child: const Text('隐藏到托盘'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(CloseChoice.exit),
+            child: const Text('退出程序'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _shell?.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'HyperConnect Flutter',
+      title: 'HyperConnect',
+      navigatorKey: _navigatorKey,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF2F6BFF),
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFFF6F7F9),
       ),
-      home: RuntimePage(runtime: runtime),
+      home: RuntimePage(runtime: widget.runtime),
     );
   }
 }

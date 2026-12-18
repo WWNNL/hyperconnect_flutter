@@ -51,6 +51,7 @@ hyperconnect_flutter/
 ## RPC 接口
 
 - 窗口默认竖屏尺寸（Linux/Windows/macOS 均为 520×880，可自由拉伸），界面按窄窗口自适应，弹窗宽度同步收窄。
+- 系统托盘：启动后创建托盘图标（左键显示主窗口，右键菜单含「显示主窗口 / 隐藏到托盘 / 恢复关闭时询问 / 退出程序」）。首次点击关闭窗口会询问「隐藏到托盘」或「退出程序」，选择记录在数据目录 `close-behavior.txt`，后续按记录执行。
 - Socket 默认路径：`$XDG_RUNTIME_DIR/hyperconnect-flutter.sock`，否则 `/tmp/hyperconnect-flutter-<uid>.sock`（可用 `--socket` / `HYPERCONNECT_SOCKET` 覆盖）。
 - 帧格式：`[4 字节大端长度][UTF-8 JSON]`，`{"jsonrpc":"2.0","id":...,"method":"...","params":{...}}`。
 - 错误码：`-32601` 方法不存在、`-32602` 参数错误、`-32000` 运行时/功能失败。
@@ -97,7 +98,7 @@ hyperconnect_flutter/
 ### 环境准备
 
 - Flutter SDK（本项目在 Flutter 3.50.3 / Dart 3.14.3 下开发）。
-- 如需构建 Linux 桌面 App：`cmake`、`ninja-build`、`clang`、GTK3 开发包（`gtk+-3.0`）。
+- 如需构建 Linux 桌面 App：`cmake`、`ninja-build`、`clang`、GTK3 开发包（`gtk+-3.0`）以及 `libx11-dev`、`libxi-dev`（托盘图标/窗口管理依赖 nativeapi）。
 - 网络受限环境可设置 `FLUTTER_STORAGE_BASE_URL` / `PUB_HOSTED_URL` 镜像后执行 `flutter pub get`。
 
 ### 1) 无头守护进程
