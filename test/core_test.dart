@@ -143,12 +143,12 @@ void main() {
       )[1];
       final expectedHash = b64UrlNoPad(sha256Bytes('AQIDBA12345'.codeUnits));
       expect(
-        derUtf8String('lyra.$expectedHash.AQIDBA.14').length,
+        derUtf8String('lyra.$expectedHash.AQIDBA.4').length,
         greaterThan(0),
       );
       expect(
         String.fromCharCodes(cnValue.content),
-        'lyra.$expectedHash.AQIDBA.14',
+        'lyra.$expectedHash.AQIDBA.4',
       );
       // Verify CSR signature with the key contained in the SPKI.
       final infoFields = derChildren(info.content);

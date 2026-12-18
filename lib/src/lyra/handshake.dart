@@ -4,16 +4,45 @@ import 'dart:typed_data';
 import 'package:pointycastle/export.dart';
 
 import '../core/bytes.dart';
+import '../core/device_types.dart';
 import '../core/crypto.dart';
 import '../core/der.dart';
 import '../core/wire.dart';
 import 'networking.dart';
 
 const List<int> sessionHkdfSalt = [
-  0x32, 0x9b, 0xfc, 0x53, 0x39, 0x36, 0x55, 0xd7,
-  0x5a, 0xb0, 0x83, 0x98, 0xca, 0x91, 0x91, 0xef,
-  0xfa, 0xa3, 0x37, 0xf2, 0xe0, 0xbe, 0xb5, 0x73,
-  0xb1, 0xf9, 0xa3, 0xd0, 0x15, 0x57, 0x64, 0x80,
+  0x32,
+  0x9b,
+  0xfc,
+  0x53,
+  0x39,
+  0x36,
+  0x55,
+  0xd7,
+  0x5a,
+  0xb0,
+  0x83,
+  0x98,
+  0xca,
+  0x91,
+  0x91,
+  0xef,
+  0xfa,
+  0xa3,
+  0x37,
+  0xf2,
+  0xe0,
+  0xbe,
+  0xb5,
+  0x73,
+  0xb1,
+  0xf9,
+  0xa3,
+  0xd0,
+  0x15,
+  0x57,
+  0x64,
+  0x80,
 ];
 
 Uint8List lyraFrame(int kind, List<int> body) {
@@ -59,9 +88,8 @@ int handshakeNumber(List<int> input, int id) {
   throw const FormatException('Missing handshake integer');
 }
 
-({Uint8List suites, Uint8List serverRandom, Uint8List serverPublic}) parseServerSuites(
-  List<int> notify,
-) {
+({Uint8List suites, Uint8List serverRandom, Uint8List serverPublic})
+parseServerSuites(List<int> notify) {
   final suites = nestedField(notify, [1]);
   if (handshakeNumber(suites, 1) != 1 ||
       handshakeNumber(suites, 3) != 16 ||
@@ -88,7 +116,10 @@ Uint8List logicalPacket({
   required List<int> inner,
 }) {
   final iv = randomBytes(12);
-  final encrypted = Uint8List.fromList([...iv, ...aesGcmEncrypt(sessionKey, iv, inner)]);
+  final encrypted = Uint8List.fromList([
+    ...iv,
+    ...aesGcmEncrypt(sessionKey, iv, inner),
+  ]);
   final logical = Uint8List.fromList([
     ...wireInteger(1, source),
     ...wireInteger(2, destination),
@@ -105,20 +136,19 @@ Uint8List logicalPlainPacket({
   required int nonce,
   required List<int> inner,
 }) {
-  final logical = <int>[
-    ...wireInteger(1, source),
-  ];
+  final logical = <int>[...wireInteger(1, source)];
   if (destination != null) {
     logical.addAll(wireInteger(2, destination));
   }
-  logical.addAll([
-    ...wireInteger(3, nonce),
-    ...wireMessage(5, inner),
-  ]);
+  logical.addAll([...wireInteger(3, nonce), ...wireMessage(5, inner)]);
   return lyraFrame(17, wireMessage(2, wireMessage(1, logical)));
 }
 
-Uint8List logicalEncrypted(List<int> replyBody, List<int> sessionKey, List<int> inner) {
+Uint8List logicalEncrypted(
+  List<int> replyBody,
+  List<int> sessionKey,
+  List<int> inner,
+) {
   final incoming = nestedField(replyBody, [2, 1]);
   final source = handshakeNumber(incoming, 2);
   final destination = handshakeNumber(incoming, 1);
@@ -166,7 +196,12 @@ Uint8List clientHello(List<int> publicKey65, List<int> random32) {
   ]);
 }
 
-Uint8List syncAuth(String uid, List<int> salt8, int connectionNonce, List<int> hello) {
+Uint8List syncAuth(
+  String uid,
+  List<int> salt8,
+  int connectionNonce,
+  List<int> hello,
+) {
   final hash = sha256Bytes([...salt8, ...sha256Bytes(utf8.encode(uid))]);
   final feature = Uint8List.fromList([
     ...wireMessage(1, salt8),
@@ -205,13 +240,14 @@ Uint8List syncRequestWithAuth({
   required int nowMs,
   List<int>? auth,
   String deviceName = defaultDeviceName,
+  int deviceType = xiaomiDeviceTypePc,
 }) {
   final deviceIdHex = deviceId.toRadixString(16).padLeft(8, '0').toUpperCase();
   final info = Uint8List.fromList([
     ...wireMessage(2, utf8.encode(deviceIdHex)),
     ...wireInteger(3, 1),
     ...wireMessage(4, u32be(deviceId)),
-    ...wireInteger(5, 14),
+    ...wireInteger(5, deviceType),
     ...wireMessage(6, utf8.encode(deviceName)),
     ...wireMessage(11, utf8.encode('Linux standalone')),
     ...wireMessage(12, wireInteger(1, 1)),
@@ -244,8 +280,11 @@ ECPoint verifyCredential({
   if (!_bytesEqual(cert.issuerDer, anchor.subjectDer)) {
     throw const FormatException('Peer certificate issuer mismatch');
   }
-  if (!cert.signatureAlgorithmMatches || cert.signatureAlgorithmOid != oidEcdsaWithSha256) {
-    throw const FormatException('Unsupported peer certificate signature algorithm');
+  if (!cert.signatureAlgorithmMatches ||
+      cert.signatureAlgorithmOid != oidEcdsaWithSha256) {
+    throw const FormatException(
+      'Unsupported peer certificate signature algorithm',
+    );
   }
   final now = DateTime.now().toUtc();
   for (final item in [cert, anchor]) {
@@ -254,13 +293,17 @@ ECPoint verifyCredential({
     }
   }
   if (!ecdsaVerify(anchor.publicKeyPoint, cert.tbsDer, cert.signature)) {
-    throw const FormatException('Peer certificate signature verification failed');
+    throw const FormatException(
+      'Peer certificate signature verification failed',
+    );
   }
   if (cert.commonNames.length != 1) {
     throw const FormatException('Ambiguous peer CN');
   }
   final parts = cert.commonNames.single.split('.');
-  if (parts.length != 4 || parts[0] != 'lyra' || parts[3] != peerType.toString()) {
+  if (parts.length != 4 ||
+      parts[0] != 'lyra' ||
+      parts[3] != peerType.toString()) {
     throw const FormatException('Peer certificate device type mismatch');
   }
   final Uint8List did;
@@ -274,12 +317,16 @@ ECPoint verifyCredential({
   }
   final expectedHash = b64UrlNoPad(sha256Bytes(utf8.encode('${parts[2]}$uid')));
   if (parts[1] != expectedHash) {
-    throw const FormatException('Peer certificate belongs to a different account');
+    throw const FormatException(
+      'Peer certificate belongs to a different account',
+    );
   }
   final signed = <int>[...serverPublic, ...clientPublic];
   final signature = derEcdsaSignatureDecode(nestedField(credential, [2]));
   if (!ecdsaVerify(cert.publicKeyPoint, signed, signature)) {
-    throw const FormatException('Peer ephemeral-key signature verification failed');
+    throw const FormatException(
+      'Peer ephemeral-key signature verification failed',
+    );
   }
   return cert.publicKeyPoint;
 }
@@ -359,7 +406,11 @@ Uint8List verifyFinished({
   }
   final List<int> credential;
   try {
-    credential = aesGcmDecrypt(shared, encrypted.sublist(0, 12), encrypted.sublist(12));
+    credential = aesGcmDecrypt(
+      shared,
+      encrypted.sublist(0, 12),
+      encrypted.sublist(12),
+    );
   } catch (_) {
     throw const FormatException('Peer credential GCM verification failed');
   }
@@ -373,11 +424,17 @@ Uint8List verifyFinished({
   );
   final ownCert = parseX509Der(deviceCertDer);
   final derived = p256.G * devicePrivateScalar;
-  if (derived == null || !constantTimeEquals(encodePublicPoint(derived), encodePublicPoint(ownCert.publicKeyPoint))) {
+  if (derived == null ||
+      !constantTimeEquals(
+        encodePublicPoint(derived),
+        encodePublicPoint(ownCert.publicKeyPoint),
+      )) {
     throw const FormatException('Local certificate/key mismatch');
   }
   final signed = <int>[...clientPublic65, ...serverPublic];
-  final signatureDer = derEcdsaSignature(ecdsaSign(devicePrivateScalar, signed));
+  final signatureDer = derEcdsaSignature(
+    ecdsaSign(devicePrivateScalar, signed),
+  );
   final ownCredential = Uint8List.fromList([
     ...wireMessage(1, deviceCertDer),
     ...wireMessage(2, signatureDer),
@@ -425,13 +482,14 @@ Uint8List networkingProbe({
   required BigInt devicePrivateScalar,
   required Uint8List deviceCertDer,
   required List<int> sessionKey,
+  int deviceType = xiaomiDeviceTypePc,
 }) {
   final deviceHex = hexUpper(did4);
   final accountId = hexUpper(sha256Bytes(utf8.encode(uid)));
   final device = <int>[
     ...wireMessage(1, utf8.encode(deviceName)),
     ...wireMessage(37, utf8.encode(deviceName)),
-    ...wireInteger(2, 14),
+    ...wireInteger(2, deviceType),
     ...wireMessage(3, utf8.encode(deviceHex)),
     ...wireMessage(4, utf8.encode(accountId)),
     ...wireInteger(16, 2),
@@ -445,7 +503,9 @@ Uint8List networkingProbe({
     device.addAll(wireMessage(14, service.encode()));
   }
   final challenge = randomBytes(32);
-  final signature = derEcdsaSignature(ecdsaSign(devicePrivateScalar, challenge));
+  final signature = derEcdsaSignature(
+    ecdsaSign(devicePrivateScalar, challenge),
+  );
   final certCred = Uint8List.fromList([
     ...wireMessage(1, challenge),
     ...wireMessage(2, deviceCertDer),

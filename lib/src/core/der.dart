@@ -4,11 +4,23 @@ import 'dart:typed_data';
 import 'package:pointycastle/export.dart';
 
 import 'bytes.dart';
+import 'device_types.dart';
 import 'crypto.dart';
 
 const String oidEcdsaWithSha256 = '1.2.840.10045.4.3.2';
 const List<int> oidEcdsaWithSha256Der = [
-  0x30, 0x0a, 0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02,
+  0x30,
+  0x0a,
+  0x06,
+  0x08,
+  0x2a,
+  0x86,
+  0x48,
+  0xce,
+  0x3d,
+  0x04,
+  0x03,
+  0x02,
 ];
 
 class DerObject {
@@ -140,7 +152,9 @@ ECSignature derEcdsaSignatureDecode(List<int> bytes) {
     throw const FormatException('invalid ECDSA signature');
   }
   final children = derChildren(seq.content);
-  if (children.length != 2 || children[0].tag != 0x02 || children[1].tag != 0x02) {
+  if (children.length != 2 ||
+      children[0].tag != 0x02 ||
+      children[1].tag != 0x02) {
     throw const FormatException('invalid ECDSA signature');
   }
   BigInt parsePositive(DerObject o) {
@@ -157,13 +171,19 @@ String pemEncode(String label, List<int> der) {
   final encoded = base64.encode(der);
   final lines = <String>[];
   for (var i = 0; i < encoded.length; i += 64) {
-    lines.add(encoded.substring(i, i + 64 > encoded.length ? encoded.length : i + 64));
+    lines.add(
+      encoded.substring(i, i + 64 > encoded.length ? encoded.length : i + 64),
+    );
   }
   return '-----BEGIN $label-----\n${lines.join('\n')}\n-----END $label-----\n';
 }
 
 Uint8List pemDecode(String pem, String label) {
-  final lines = pem.split('\n').map((l) => l.trim()).where((l) => l.isNotEmpty).toList();
+  final lines = pem
+      .split('\n')
+      .map((l) => l.trim())
+      .where((l) => l.isNotEmpty)
+      .toList();
   final begin = '-----BEGIN $label-----';
   final end = '-----END $label-----';
   if (lines.isEmpty || lines.first != begin || lines.last != end) {
@@ -178,16 +198,39 @@ Uint8List p256SpkiDer(Uint8List publicPoint65) {
     throw const FormatException('expected uncompressed P-256 point');
   }
   final algorithm = <int>[
-    0x30, 0x13,
-    0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01,
-    0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07,
+    0x30,
+    0x13,
+    0x06,
+    0x07,
+    0x2a,
+    0x86,
+    0x48,
+    0xce,
+    0x3d,
+    0x02,
+    0x01,
+    0x06,
+    0x08,
+    0x2a,
+    0x86,
+    0x48,
+    0xce,
+    0x3d,
+    0x03,
+    0x01,
+    0x07,
   ];
   final bitString = derBitString(publicPoint65);
   return derSequence([...algorithm, ...bitString]);
 }
 
 /// Builds the X.509 CSR produced during Lyra device enrollment.
-String deviceCsrPem(Uint8List privateKeyBytes, String did, String userId) {
+String deviceCsrPem(
+  Uint8List privateKeyBytes,
+  String did,
+  String userId, {
+  int deviceType = xiaomiDeviceTypePc,
+}) {
   final d = bytesToBigInt(privateKeyBytes);
   if (d <= BigInt.zero || d >= p256.n) {
     throw const FormatException('invalid private signing key');
@@ -198,7 +241,7 @@ String deviceCsrPem(Uint8List privateKeyBytes, String did, String userId) {
   }
   final pub = encodePublicPoint(point);
   final accountHash = b64UrlNoPad(sha256Bytes(utf8.encode('$did$userId')));
-  final cn = 'lyra.$accountHash.$did.14';
+  final cn = 'lyra.$accountHash.$did.$deviceType';
   final oidCn = [0x06, 0x03, 0x55, 0x04, 0x03];
   final attribute = derSequence([...oidCn, ...derUtf8String(cn)]);
   final rdn = derSet(attribute);
@@ -208,7 +251,8 @@ String deviceCsrPem(Uint8List privateKeyBytes, String did, String userId) {
     ...derInteger(BigInt.zero),
     ...subject,
     ...p256SpkiDer(pub),
-    0xa0, 0x00,
+    0xa0,
+    0x00,
   ];
   final info = derSequence(infoContent);
   final signature = ecdsaSign(d, info);
@@ -271,7 +315,8 @@ String _algorithmOid(Uint8List algDer) {
     throw const FormatException('invalid algorithm identifier');
   }
   final children = derChildren(seq.content);
-  if (children.isEmpty) throw const FormatException('empty algorithm identifier');
+  if (children.isEmpty)
+    throw const FormatException('empty algorithm identifier');
   return derOidToString(children[0]);
 }
 
@@ -279,24 +324,41 @@ DateTime _parseValidityTime(DerObject obj) {
   final text = ascii.decode(obj.content);
   int? yy;
   if (obj.tag == 0x17) {
-    final m = RegExp(r'^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$').firstMatch(text);
+    final m = RegExp(r'^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$')
+        .firstMatch(text);
     if (m == null) throw const FormatException('invalid UTCTime');
     final shortYear = int.parse(m.group(1)!);
     yy = shortYear >= 50 ? 1900 + shortYear : 2000 + shortYear;
   } else if (obj.tag == 0x18) {
-    final m = RegExp(r'^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$').firstMatch(text);
+    final m = RegExp(r'^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$')
+        .firstMatch(text);
     if (m == null) throw const FormatException('invalid GeneralizedTime');
     yy = int.parse(m.group(1)!);
   } else {
     throw const FormatException('unsupported time type');
   }
-  final m = RegExp(r'^(\d{2,4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$').firstMatch(text)!;
+  final m = RegExp(r'^(\d{2,4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$')
+      .firstMatch(text)!;
   final offset = m.group(1)!.length;
-  final groups = [m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6)];
+  final groups = [
+    m.group(1),
+    m.group(2),
+    m.group(3),
+    m.group(4),
+    m.group(5),
+    m.group(6),
+  ];
   final values = [yy!, ...groups.sublist(1).map((g) => int.parse(g!))];
   // offset variable only used to make analyzer happy about year length
   assert(offset == 2 || offset == 4);
-  return DateTime.utc(values[0], values[1], values[2], values[3], values[4], values[5]);
+  return DateTime.utc(
+    values[0],
+    values[1],
+    values[2],
+    values[3],
+    values[4],
+    values[5],
+  );
 }
 
 List<String> _extractCommonNames(Uint8List subjectContent) {
@@ -353,18 +415,25 @@ X509Certificate parseX509Der(List<int> rawDer) {
   final validity = tbsChildren[idx + 3];
   final subject = tbsChildren[idx + 4];
   final spki = tbsChildren[idx + 5];
-  if (serial.tag != 0x02 || tbsSig.tag != 0x30 || issuer.tag != 0x30 ||
-      validity.tag != 0x30 || subject.tag != 0x30 || spki.tag != 0x30) {
+  if (serial.tag != 0x02 ||
+      tbsSig.tag != 0x30 ||
+      issuer.tag != 0x30 ||
+      validity.tag != 0x30 ||
+      subject.tag != 0x30 ||
+      spki.tag != 0x30) {
     throw const FormatException('invalid TBSCertificate fields');
   }
   final tbsSigOid = _algorithmOid(tbsSig.raw);
   final validityFields = derChildren(validity.content);
-  if (validityFields.length != 2) throw const FormatException('invalid validity');
+  if (validityFields.length != 2)
+    throw const FormatException('invalid validity');
   final notBefore = _parseValidityTime(validityFields[0]);
   final notAfter = _parseValidityTime(validityFields[1]);
 
   final spkiFields = derChildren(spki.content);
-  if (spkiFields.length < 2 || spkiFields[0].tag != 0x30 || spkiFields[1].tag != 0x03) {
+  if (spkiFields.length < 2 ||
+      spkiFields[0].tag != 0x30 ||
+      spkiFields[1].tag != 0x03) {
     throw const FormatException('invalid subjectPublicKeyInfo');
   }
   final spkiAlg = derChildren(spkiFields[0].content);
@@ -399,5 +468,7 @@ X509Certificate parseX509Der(List<int> rawDer) {
 X509Certificate parseX509Pem(String pem) =>
     parseX509Der(pemDecode(pem, 'CERTIFICATE'));
 
-bool verifyCertificateSignature(X509Certificate cert, ECPoint issuerPublicKey) =>
-    ecdsaVerify(issuerPublicKey, cert.tbsDer, cert.signature);
+bool verifyCertificateSignature(
+  X509Certificate cert,
+  ECPoint issuerPublicKey,
+) => ecdsaVerify(issuerPublicKey, cert.tbsDer, cert.signature);

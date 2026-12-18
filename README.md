@@ -187,7 +187,7 @@ Windows 适配内容：
 #### 设备显示名称
 
 设备在手机「小米互传」/共享面板中显示的名称来自连接后的设备信息与能力广播：默认使用主机名
-（`/etc/hostname` 或系统 hostname），并作为 `Linux standalone` 平台设备上报。
+（`/etc/hostname` 或系统 hostname）。设备类型默认按 XML PC 类型 `4`（Windows PC）签发证书并上报，手机端显示电脑图标而不是 MacBook 图标；旧证书（CN 后缀 `.14`）会继续按 14 协商，点击「刷新证书」后切换为 `.4`。
 可在界面底部点击「设备名称」修改（或用 RPC `settings.set {"key":"deviceName","value":"我的电脑"}`），
 名称会持久化到数据目录 `device-name.txt`，修改后自动重连并广播新名称；也可在首次启动前用环境变量覆盖：
 

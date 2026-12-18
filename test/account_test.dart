@@ -107,7 +107,7 @@ void main() {
         final data = b64StdDecode(encrypted['data']!);
         final plain = aesGcmDecrypt(key, data.sublist(0, 12), data.sublist(12));
         final request = jsonDecode(utf8.decode(plain)) as Map<String, dynamic>;
-        expect(request['deviceType'], 14);
+        expect(request['deviceType'], 4);
         expect(request['did'], hasLength(6));
         expect(request['csr'], contains('BEGIN CERTIFICATE REQUEST'));
         final body = encryptedApiResponse(

@@ -5,7 +5,7 @@ String deviceTypeName(int type) {
   return switch (type) {
     1 => 'phone',
     2 || 3 => 'pad',
-    5 || 14 => 'pc',
+    4 || 5 || 14 => 'pc',
     _ => 'phone',
   };
 }

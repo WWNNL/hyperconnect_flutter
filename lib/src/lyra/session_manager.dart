@@ -13,6 +13,7 @@ import '../core/address.dart';
 import '../core/bytes.dart';
 import '../core/crypto.dart';
 import '../core/der.dart';
+import '../core/device_types.dart';
 import '../core/private_store.dart';
 import '../devices/device_registry.dart';
 import '../discovery/endpoint_cache.dart';
@@ -225,12 +226,27 @@ class SessionManager {
     if (didBytes.length != 4) return null;
     final scalar = bytesToBigInt(privateKeyBytes);
     if (scalar <= BigInt.zero || scalar >= p256.n) return null;
+    // Advertise the device type embedded in the current certificate so older
+    // Mac-type (14) certificates keep working until refreshed; refreshed/new
+    // certificates use Windows-PC type 4 (computer icon on phones).
+    var certDeviceType = xiaomiDeviceTypePc;
+    try {
+      final cert = parseX509Der(certDer);
+      if (cert.commonNames.length == 1) {
+        final parts = cert.commonNames.single.split('.');
+        if (parts.length == 4) {
+          final parsed = int.tryParse(parts[3]);
+          if (parsed != null && parsed > 0) certDeviceType = parsed;
+        }
+      }
+    } catch (_) {}
     return SessionConfig(
       dataDir: dataDir,
       receiveDir: receiveDir,
       session: session,
       mitalkId: _mitalkId,
       deviceName: deviceName,
+      deviceType: certDeviceType,
       devicePrivateScalar: scalar,
       deviceCertDer: certDer,
       lv2CertPemBytes: Uint8List.fromList(utf8.encode(lv2Pem)),

@@ -11,6 +11,7 @@ import '../clipboard/clipboard_types.dart';
 import '../clipboard/message_center.dart';
 import '../core/address.dart';
 import '../core/bytes.dart';
+import '../core/device_types.dart';
 import '../core/crypto.dart';
 import '../core/wire.dart';
 import '../transfer/file_channel.dart';
@@ -28,6 +29,7 @@ class SessionConfig {
   final AccountSession session;
   final String? mitalkId;
   final String deviceName;
+  final int deviceType;
   final BigInt devicePrivateScalar;
   final Uint8List deviceCertDer;
   final Uint8List lv2CertPemBytes;
@@ -39,6 +41,7 @@ class SessionConfig {
     required this.session,
     this.mitalkId,
     required this.deviceName,
+    this.deviceType = xiaomiDeviceTypePc,
     required this.devicePrivateScalar,
     required this.deviceCertDer,
     required this.lv2CertPemBytes,
@@ -214,6 +217,7 @@ class LyraSession {
       nowMs: now.millisecondsSinceEpoch,
       auth: auth,
       deviceName: config.deviceName,
+      deviceType: config.deviceType,
     );
     final bindAddr = target.isIpv4
         ? InternetAddress.anyIPv4
