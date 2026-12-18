@@ -52,6 +52,8 @@ class AppRuntime {
   Timer? _clipTimer;
   bool _clipInitial = true;
   bool _clipPolling = false;
+  DateTime _lastClipPoll = DateTime.now();
+  String? _lastLocalClipKind;
   int _lastClipCount = 0;
   String? _lastTextHash;
   String? _lastImageHash;
@@ -202,6 +204,14 @@ class AppRuntime {
         deviceName: _deviceName,
         onRemoteText: _onPeerText,
         onRemoteImage: _onPeerImage,
+        statusProvider: () => {
+          'seq': clipboard.changeSeq,
+          'enabled': clipboard.enabled,
+          'backend': clipboard.backend.name,
+          'pollMs': _lastClipPoll.millisecondsSinceEpoch,
+          'polling': _clipPolling,
+          'lastKind': _lastLocalClipKind,
+        },
       );
       await service.start();
       _peerService = service;
@@ -223,10 +233,9 @@ class AppRuntime {
       unawaited(_maybeStartPeerService());
     }
     try {
-      final update = await clipboard.readUpdate(
-        lastCount: _lastClipCount,
-        initial: _clipInitial,
-      );
+      final update = await clipboard
+          .readUpdate(lastCount: _lastClipCount, initial: _clipInitial)
+          .timeout(const Duration(seconds: 6));
       _clipInitial = false;
       if (update == null) return;
       _lastClipCount = update.seq;
@@ -235,29 +244,34 @@ class AppRuntime {
           final hash = hexLower(sha256Bytes(utf8.encode(text)));
           if (hash == _lastTextHash) return;
           _lastTextHash = hash;
+          _lastLocalClipKind = 'text';
           await sessionManager.broadcastLocalClipboardContent(update.content);
           _peerService?.broadcastText(text);
           stderr.writeln(
             '[hyperconnect] local clipboard changed: text (${utf8.encode(text).length} bytes)',
           );
         case ClipboardImage(:final name, :final bytes):
+          _lastLocalClipKind = 'image';
           await sessionManager.broadcastLocalClipboardContent(update.content);
           await _broadcastLocalImageToPeers(name, 'image/png', bytes);
           stderr.writeln(
             '[hyperconnect] local clipboard changed: image (${bytes.length} bytes)',
           );
         case ClipboardFiles(:final paths):
+          _lastLocalClipKind = 'files';
           await sessionManager.broadcastLocalClipboardContent(update.content);
           await _broadcastLocalImageFileToPeers(paths);
           stderr.writeln(
             '[hyperconnect] local clipboard changed: files (${paths.length})',
           );
         case ClipboardUnsupported():
+          _lastLocalClipKind = 'unsupported';
           break;
       }
     } catch (e) {
       stderr.writeln('[hyperconnect] clipboard poll failed: $e');
     } finally {
+      _lastClipPoll = DateTime.now();
       _clipPolling = false;
     }
   }
@@ -350,6 +364,10 @@ class AppRuntime {
       _lastTextHash = hash;
       if (broadcastToPeers) {
         _peerService?.broadcastText(text);
+      } else {
+        stderr.writeln(
+          '[hyperconnect] received clipboard text from LAN peer (${utf8.encode(text).length} bytes)',
+        );
       }
     } catch (e) {
       stderr.writeln('[hyperconnect] apply remote clipboard failed: $e');

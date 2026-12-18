@@ -35,6 +35,7 @@ class ClipboardPeerService {
   final void Function(String text) onRemoteText;
   final void Function(String fileName, String mime, Uint8List bytes)?
   onRemoteImage;
+  final Map<String, dynamic> Function()? statusProvider;
   final int port;
   RawDatagramSocket? _socket;
   StreamSubscription<RawSocketEvent>? _sub;
@@ -45,6 +46,7 @@ class ClipboardPeerService {
   final Set<String> _seen = {};
   final List<String> _seenOrder = [];
   final Map<String, _PeerRecord> _peers = {};
+  final Map<String, String> _lastPeerStatus = {};
   final Set<String> _loggedDecryptErrors = {};
   bool _loggedSendError = false;
 
@@ -58,6 +60,7 @@ class ClipboardPeerService {
     required this.deviceName,
     required this.onRemoteText,
     this.onRemoteImage,
+    this.statusProvider,
     this.port = clipboardPeerPort,
   }) : _key = Uint8List.fromList(key);
 
@@ -140,10 +143,10 @@ class ClipboardPeerService {
       } catch (_) {}
       // Periodic hello lets peers learn our current address; clipboard packets
       // are sent via broadcast, multicast and known-peer unicast.
-      _announceTimer = Timer.periodic(
-        const Duration(seconds: 5),
-        (_) => _sendHello(),
-      );
+      _announceTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        _prunePeers();
+        _sendHello();
+      });
       _sendHello();
     } catch (e) {
       _socket = null;
@@ -171,16 +174,21 @@ class ClipboardPeerService {
     }
   }
 
+  void _prunePeers() {
+    final cutoff = DateTime.now().subtract(const Duration(seconds: 45));
+    _peers.removeWhere((_, peer) => peer.lastSeen.isBefore(cutoff));
+  }
+
   void _sendPacket(Map<String, dynamic> payload) {
-    final targets = <InternetAddress>[
-      InternetAddress('255.255.255.255'),
-      InternetAddress(clipboardPeerMulticast),
-    ];
+    final targets = <String, InternetAddress>{
+      '255.255.255.255': InternetAddress('255.255.255.255'),
+      clipboardPeerMulticast: InternetAddress(clipboardPeerMulticast),
+    };
     for (final peer in _peers.values) {
       final addr = InternetAddress.tryParse(peer.address);
-      if (addr != null) targets.add(addr);
+      if (addr != null) targets[addr.address] = addr;
     }
-    _sendRaw(payload, targets);
+    _sendRaw(payload, targets.values.toList());
   }
 
   void _sendUnicast(Map<String, dynamic> payload, String address) {
@@ -190,7 +198,16 @@ class ClipboardPeerService {
   }
 
   void _sendHello({String? replyTo}) {
-    final payload = {'hc': 1, 't': 'hello', 'from': peerId, 'name': deviceName};
+    final Map<String, dynamic> payload = {
+      'hc': 1,
+      't': 'hello',
+      'from': peerId,
+      'name': deviceName,
+    };
+    try {
+      final info = statusProvider?.call();
+      if (info != null && info.isNotEmpty) payload['info'] = info;
+    } catch (_) {}
     if (replyTo != null) {
       _sendUnicast(payload, replyTo);
     } else {
@@ -283,12 +300,27 @@ class ClipboardPeerService {
     final rawName = msg['name'];
     final name = rawName is String ? rawName : null;
     if (type == 'hello') {
+      final info = msg['info'];
+      final infoJson = info is Map ? jsonEncode(info) : '';
       final changed = _rememberPeer(from, sourceAddress, name);
       if (changed) {
         // Reply by unicast so the peer also learns our address even when
         // broadcast/multicast is blocked in one direction.
         _sendHello(replyTo: sourceAddress);
       }
+      if (infoJson.isNotEmpty && _lastPeerStatus[from] != infoJson) {
+        _lastPeerStatus[from] = infoJson;
+        stderr.writeln(
+          '[hyperconnect] clipboard peer status ${name ?? from} @ $sourceAddress: $infoJson',
+        );
+      }
+      return;
+    }
+    if (type == 'ack') {
+      _rememberPeer(from, sourceAddress, name);
+      stderr.writeln(
+        '[hyperconnect] clipboard peer ack ${msg['kind']} from $sourceAddress',
+      );
       return;
     }
     if (type == 'img') {
@@ -326,6 +358,14 @@ class ClipboardPeerService {
       if (text is! String || text.isEmpty) return;
       if (utf8.encode(text).length > 3072) return;
       onRemoteText(text);
+      _sendUnicast({
+        'hc': 1,
+        't': 'ack',
+        'from': peerId,
+        'name': deviceName,
+        'msg': msgId,
+        'kind': 'text',
+      }, sourceAddress);
     } catch (_) {
       // Wrong account key or malformed packet: log once per peer and ignore.
       if (_loggedDecryptErrors.add(from)) {
@@ -443,6 +483,14 @@ class ClipboardPeerService {
       final bytes = base64.decode(data);
       if (bytes.isEmpty || bytes.length > clipboardPeerMaxImageBytes) return;
       onRemoteImage?.call(fileName, mime, Uint8List.fromList(bytes));
+      _sendUnicast({
+        'hc': 1,
+        't': 'ack',
+        'from': peerId,
+        'name': deviceName,
+        'msg': msgId,
+        'kind': 'image',
+      }, host);
     } catch (e) {
       stderr.writeln(
         '[hyperconnect] clipboard image fetch from $host:$port failed: $e',

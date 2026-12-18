@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -10,6 +11,59 @@ import 'clipboard_backend.dart';
 class MacClipboardBackend implements ClipboardBackend {
   @override
   String get name => 'macos-pbcopy';
+
+  /// Runs a macOS command with a hard timeout so a hung pasteboard helper can
+  /// never permanently stall clipboard polling.
+  Future<({int exitCode, String stdout, String stderr})?> _runCmd(
+    String executable,
+    List<String> args, {
+    List<int>? stdinBytes,
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    Process process;
+    try {
+      process = await Process.start(executable, args);
+    } catch (_) {
+      return null;
+    }
+    final outFuture = process.stdout.fold<List<int>>(
+      <int>[],
+      (a, b) => a..addAll(b),
+    );
+    final errFuture = process.stderr.fold<List<int>>(
+      <int>[],
+      (a, b) => a..addAll(b),
+    );
+    try {
+      if (stdinBytes != null) process.stdin.add(stdinBytes);
+      await process.stdin.close().timeout(const Duration(seconds: 2));
+    } catch (_) {}
+    try {
+      final code = await process.exitCode.timeout(timeout);
+      final out = utf8.decode(
+        await outFuture.timeout(timeout),
+        allowMalformed: true,
+      );
+      final err = utf8.decode(
+        await errFuture.timeout(timeout),
+        allowMalformed: true,
+      );
+      return (exitCode: code, stdout: out, stderr: err);
+    } on TimeoutException {
+      try {
+        process.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      stderr.writeln(
+        '[hyperconnect] macOS clipboard command timed out: $executable',
+      );
+      return null;
+    } catch (_) {
+      try {
+        process.kill(ProcessSignal.sigkill);
+      } catch (_) {}
+      return null;
+    }
+  }
 
   static String _readImageJxaFor(String outPath) {
     final escaped = outPath.replaceAll('\\', '\\\\').replaceAll("'", "\\'");
@@ -52,14 +106,14 @@ try {
     try {
       tempDir = await Directory.systemTemp.createTemp('hc-clip-read-');
       final outPath = '${tempDir.path}/clip.png';
-      final r = await Process.run('osascript', [
+      final r = await _runCmd('/usr/bin/osascript', [
         '-l',
         'JavaScript',
         '-e',
         _readImageJxaFor(outPath),
       ]);
-      if (r.exitCode != 0) return const ClipboardReadResult();
-      final out = r.stdout is String ? (r.stdout as String).trim() : '';
+      if (r == null || r.exitCode != 0) return const ClipboardReadResult();
+      final out = r.stdout.trim();
       if (out != 'ok') return const ClipboardReadResult();
       final file = File(outPath);
       if (!await file.exists()) return const ClipboardReadResult();
@@ -110,14 +164,14 @@ try {
 
   Future<List<String>?> _readFiles() async {
     try {
-      final r = await Process.run('osascript', const [
+      final r = await _runCmd('/usr/bin/osascript', const [
         '-l',
         'JavaScript',
         '-e',
         _readFilesJxa,
       ]);
-      if (r.exitCode != 0) return null;
-      final out = r.stdout is String ? (r.stdout as String).trim() : '';
+      if (r == null || r.exitCode != 0) return null;
+      final out = r.stdout.trim();
       if (out.isEmpty) return null;
       final decoded = jsonDecode(out);
       if (decoded is! Map<String, dynamic>) return null;
@@ -140,10 +194,9 @@ try {
       return ClipboardReadResult(files: files);
     }
     try {
-      final r = await Process.run('pbpaste', const []);
-      if (r.exitCode == 0) {
-        final out = r.stdout is String ? r.stdout as String : '';
-        if (out.isNotEmpty) return ClipboardReadResult(text: out);
+      final r = await _runCmd('/usr/bin/pbpaste', const []);
+      if (r != null && r.exitCode == 0) {
+        if (r.stdout.isNotEmpty) return ClipboardReadResult(text: r.stdout);
       }
     } catch (_) {}
     return _readImage();
@@ -207,16 +260,16 @@ try {
   JSON.stringify({ok: false, error: String(e)});
 }
 ''';
-    final r = await Process.run('osascript', [
+    final r = await _runCmd('/usr/bin/osascript', [
       '-l',
       'JavaScript',
       '-e',
       script,
-    ]);
-    final out = r.stdout is String ? (r.stdout as String).trim() : '';
-    if (r.exitCode != 0 || !out.contains('"ok":true')) {
+    ], timeout: const Duration(seconds: 5));
+    final out = r?.stdout.trim() ?? '';
+    if (r == null || r.exitCode != 0 || !out.contains('"ok":true')) {
       stderr.writeln(
-        '[hyperconnect] macOS pasteboard JXA write failed: exit=${r.exitCode} out=$out err=${r.stderr}',
+        '[hyperconnect] macOS pasteboard JXA write failed: exit=${r?.exitCode} out=$out err=${r?.stderr}',
       );
       return false;
     }
@@ -227,8 +280,11 @@ try {
     final escaped = path.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
     final script =
         'set the clipboard to (read (POSIX file "$escaped") as «class $asType»)';
-    final r = await Process.run('osascript', ['-e', script]);
-    return r.exitCode == 0;
+    final r = await _runCmd('/usr/bin/osascript', [
+      '-e',
+      script,
+    ], timeout: const Duration(seconds: 5));
+    return r != null && r.exitCode == 0;
   }
 
   @override
@@ -247,15 +303,17 @@ try {
         // Best effort TIFF conversion for apps that only paste TIFF images.
         tiffPath = '${tempDir.path}/clip.tiff';
         try {
-          final sips = await Process.run('sips', [
+          final sips = await _runCmd('/usr/bin/sips', [
             '-s',
             'format',
             'tiff',
             pngPath,
             '--out',
             tiffPath,
-          ]);
-          if (sips.exitCode != 0 || !await File(tiffPath).exists()) {
+          ], timeout: const Duration(seconds: 5));
+          if (sips == null ||
+              sips.exitCode != 0 ||
+              !await File(tiffPath).exists()) {
             tiffPath = null;
           }
         } catch (_) {
@@ -293,12 +351,13 @@ try {
 
   @override
   Future<void> writeText(String text) async {
-    final proc = await Process.start('pbcopy', const []);
-    proc.stdin.add(utf8.encode(text));
-    await proc.stdin.close();
-    final code = await proc.exitCode;
-    if (code != 0) {
-      throw StateError('pbcopy failed with exit code $code');
+    final r = await _runCmd(
+      '/usr/bin/pbcopy',
+      const [],
+      stdinBytes: utf8.encode(text),
+    );
+    if (r == null || r.exitCode != 0) {
+      throw StateError('pbcopy failed with exit code ${r?.exitCode}');
     }
   }
 }
