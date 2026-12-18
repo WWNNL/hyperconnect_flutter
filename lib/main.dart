@@ -460,14 +460,98 @@ class _RuntimePageState extends State<RuntimePage> {
       context: context,
       builder: (ctx) {
         final cs = Theme.of(ctx).colorScheme;
-        Widget option(CloseChoice? choice, String title, String subtitle) {
-          return ValueListenableBuilder<CloseChoice?>(
-            valueListenable: widget.shell.preferenceNotifier,
-            builder: (context, value, _) {
-              final selected = value == choice;
+        var switchingDeviceType = false;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final deviceType = (_status?['deviceType'] as num?)?.toInt() ?? 4;
+            Future<void> chooseDeviceType(int type) async {
+              if (switchingDeviceType || type == deviceType) return;
+              setDialogState(() => switchingDeviceType = true);
+              try {
+                final res = await _client?.call('settings.set', {
+                  'key': 'deviceType',
+                  'value': type,
+                });
+                if (!mounted) return;
+                await _refreshAll(silent: true);
+                final accepted = res is Map && res['accepted'] == true;
+                if (accepted) {
+                  _toast(type == 14 ? '已切换为 Mac 类型，证书已更新' : '已切换为电脑类型，证书已更新');
+                } else {
+                  final reason = res is Map ? res['reason'] : null;
+                  _toast('切换设备类型失败：${reason ?? '未知错误'}');
+                }
+              } catch (e) {
+                if (mounted) _toast('切换设备类型失败：$e');
+              } finally {
+                if (mounted) setState(() {});
+                setDialogState(() => switchingDeviceType = false);
+              }
+            }
+
+            Widget option(CloseChoice? choice, String title, String subtitle) {
+              return ValueListenableBuilder<CloseChoice?>(
+                valueListenable: widget.shell.preferenceNotifier,
+                builder: (context, value, _) {
+                  final selected = value == choice;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => widget.shell.setPreference(choice),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 10,
+                        horizontal: 4,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            selected
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            size: 20,
+                            color: selected ? cs.primary : cs.outline,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title,
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: selected
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  subtitle,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              );
+            }
+
+            Widget deviceTypeOption(int type, String title, String subtitle) {
+              final selected = deviceType == type;
               return InkWell(
                 borderRadius: BorderRadius.circular(10),
-                onTap: () => widget.shell.setPreference(choice),
+                onTap: switchingDeviceType
+                    ? null
+                    : () => chooseDeviceType(type),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     vertical: 10,
@@ -512,35 +596,78 @@ class _RuntimePageState extends State<RuntimePage> {
                   ),
                 ),
               );
-            },
-          );
-        }
+            }
 
-        return AlertDialog(
-          title: const Text('设置'),
-          content: SizedBox(
-            width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '关闭窗口时',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            return AlertDialog(
+              title: const Text('设置'),
+              content: SizedBox(
+                width: 380,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '关闭窗口时',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      option(null, '每次询问', '关闭时选择退出程序或隐藏到托盘'),
+                      option(CloseChoice.tray, '隐藏到托盘', '关闭窗口后继续在后台运行'),
+                      option(CloseChoice.exit, '退出程序', '关闭窗口时直接退出'),
+                      const Divider(height: 28),
+                      const Text(
+                        '设备类型（手机显示）',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      if (switchingDeviceType)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Row(
+                            children: [
+                              const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                '正在重新签发设备证书…',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      deviceTypeOption(
+                        4,
+                        '电脑（PC）',
+                        '手机显示普通电脑图标，名称固定显示「我的小米笔记本」',
+                      ),
+                      deviceTypeOption(14, 'Mac', '手机显示 MacBook 图标，保留自定义设备名称'),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 4),
-                option(null, '每次询问', '关闭时选择退出程序或隐藏到托盘'),
-                option(CloseChoice.tray, '隐藏到托盘', '关闭窗口后继续在后台运行'),
-                option(CloseChoice.exit, '退出程序', '关闭窗口时直接退出'),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('关闭'),
+                ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('关闭'),
-            ),
-          ],
+            );
+          },
         );
       },
     );

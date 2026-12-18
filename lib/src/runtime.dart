@@ -105,6 +105,12 @@ class AppRuntime {
 
   String get deviceName => _deviceName;
 
+  Future<void> setDeviceType(int type) async {
+    await account.setDeviceType(type);
+    sessionManager.requestReconnect();
+    _emit('settings.deviceTypeChanged', {'deviceType': account.deviceType});
+  }
+
   Future<void> setDeviceName(String raw) async {
     final name = normalizeDeviceName(raw);
     if (name == _deviceName) return;
@@ -361,6 +367,7 @@ class AppRuntime {
       'hostVersion': '0.1.0-flutter',
       'protocolVersion': '1.0.0',
       'deviceName': _deviceName,
+      'deviceType': account.deviceType,
       'dataDir': dataDir,
       'receiveDirectory': receiveDir,
       'socketPath': socketPath,

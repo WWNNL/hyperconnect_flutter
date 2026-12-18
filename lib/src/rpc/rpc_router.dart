@@ -95,6 +95,7 @@ class RpcRouter {
       case 'settings.get':
         return {
           'deviceName': runtime.deviceName,
+          'deviceType': runtime.account.deviceType,
           'receiveDirectory': runtime.receiveDir,
           'mitalkId': runtime.sessionManager.mitalkId,
           'clipboardEnabled': runtime.clipboard.enabled,
@@ -237,6 +238,19 @@ class RpcRouter {
       runtime.receiveDir = value;
       runtime.sessionManager.receiveDir = value;
       return {'accepted': true};
+    }
+    if (key == 'deviceType') {
+      final raw = value;
+      final type = raw is int ? raw : (raw is num ? raw.toInt() : null);
+      if (type == null) {
+        return {'accepted': false, 'reason': 'Invalid deviceType value'};
+      }
+      try {
+        await runtime.setDeviceType(type);
+      } catch (e) {
+        return {'accepted': false, 'reason': e.toString()};
+      }
+      return {'accepted': true, 'deviceType': runtime.account.deviceType};
     }
     if (key == 'deviceName') {
       if (value is! String) {

@@ -182,7 +182,11 @@ class SessionManager {
     final trimmed = name.trim();
     if (trimmed.isEmpty || trimmed == deviceName) return;
     deviceName = trimmed;
-    // Reconnect existing sessions so peers pick up the new handshake name.
+    requestReconnect();
+  }
+
+  void requestReconnect() {
+    // Reconnect existing sessions so peers pick up the new handshake identity.
     for (final slot in _slots.values) {
       slot.stop = true;
       slot.current?.stop();

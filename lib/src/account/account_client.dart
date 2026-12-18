@@ -506,14 +506,13 @@ class AccountClient {
     await privateSaveString(outputPath, cert);
   }
 
-  Future<String> deviceCsr(DeviceIdentity identity, String userId) async {
+  Future<String> deviceCsr(
+    DeviceIdentity identity,
+    String userId, {
+    int deviceType = xiaomiDeviceTypePc,
+  }) async {
     final keyBytes = b64StdDecode(identity.privateKey);
-    return deviceCsrPem(
-      keyBytes,
-      identity.did,
-      userId,
-      deviceType: xiaomiDeviceTypePc,
-    );
+    return deviceCsrPem(keyBytes, identity.did, userId, deviceType: deviceType);
   }
 
   Future<DeviceIdentity> loadOrCreateDeviceIdentity(String dataDir) async {
@@ -537,13 +536,18 @@ class AccountClient {
 
   Future<void> deviceCertificate(
     AccountSession session,
-    String directory,
-  ) async {
+    String directory, {
+    int deviceType = xiaomiDeviceTypePc,
+  }) async {
     final identity = await loadOrCreateDeviceIdentity(directory);
-    final csr = await deviceCsr(identity, session.userId);
+    final csr = await deviceCsr(
+      identity,
+      session.userId,
+      deviceType: deviceType,
+    );
     await privateSaveString(p.join(directory, 'device.csr'), csr);
     final body = utf8.encode(
-      '${jsonEncode({'did': identity.did, 'deviceType': xiaomiDeviceTypePc, 'csr': csr, 'uniDid': '', 'preDid': '', 'preUid': 0})}\n',
+      '${jsonEncode({'did': identity.did, 'deviceType': deviceType, 'csr': csr, 'uniDid': '', 'preDid': '', 'preUid': 0})}\n',
     );
     final result = await api(session, _deviceCertPath, body);
     final cert = _requireString(

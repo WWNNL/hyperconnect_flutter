@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../core/der.dart';
+import '../core/device_types.dart';
 import '../core/http_client.dart';
 import '../core/private_store.dart';
 import 'account_client.dart';
@@ -19,6 +21,7 @@ class AccountManager {
   String? cUserId;
   String? passToken;
   String? nickName;
+  int deviceType = xiaomiDeviceTypePc;
   AccountSession? session;
   bool certsReady = false;
   String? certsError;
@@ -47,6 +50,7 @@ class AccountManager {
     'certsError': certsError,
     'nickName': nickName,
     'hasPassToken': passToken != null && passToken!.isNotEmpty,
+    'deviceType': deviceType,
   };
 
   void _emit() {
@@ -55,6 +59,7 @@ class AccountManager {
 
   String get _sessionPath => p.join(dataDir, 'session.json');
   String get _passTokenPath => p.join(dataDir, 'pass-token.txt');
+  String get _deviceTypePath => p.join(dataDir, 'device-type.txt');
 
   Future<void> _persistPassToken() async {
     final token = passToken;
@@ -83,6 +88,37 @@ class AccountManager {
           passToken = savedToken.trim();
         }
       } catch (_) {}
+      var restoredType = false;
+      try {
+        final savedType = await readFileStringIfExists(_deviceTypePath);
+        final parsed = savedType == null
+            ? null
+            : int.tryParse(savedType.trim());
+        if (parsed == xiaomiDeviceTypePc || parsed == xiaomiDeviceTypeMac) {
+          deviceType = parsed!;
+          restoredType = true;
+        }
+      } catch (_) {}
+      if (!restoredType) {
+        try {
+          final certPem = await readFileStringIfExists(
+            p.join(dataDir, 'device-cert.pem'),
+          );
+          if (certPem != null) {
+            final cert = parseX509Pem(certPem);
+            if (cert.commonNames.length == 1) {
+              final parts = cert.commonNames.single.split('.');
+              if (parts.length == 4) {
+                final parsed = int.tryParse(parts[3]);
+                if (parsed == xiaomiDeviceTypePc ||
+                    parsed == xiaomiDeviceTypeMac) {
+                  deviceType = parsed!;
+                }
+              }
+            }
+          }
+        } catch (_) {}
+      }
       certsReady = true;
       certsError = null;
       _emit();
@@ -169,6 +205,28 @@ class AccountManager {
     }
   }
 
+  Future<void> setDeviceType(int type) async {
+    if (type != xiaomiDeviceTypePc && type != xiaomiDeviceTypeMac) {
+      throw const FormatException('不支持的设备类型');
+    }
+    if (type == deviceType) return;
+    final previous = deviceType;
+    deviceType = type;
+    await privateSaveString(_deviceTypePath, '$type');
+    _emit();
+    if (!loggedIn) return;
+    await _enroll(force: true);
+    if (!certsReady) {
+      final error = certsError ?? '重新签发证书失败';
+      deviceType = previous;
+      try {
+        await privateSaveString(_deviceTypePath, '$previous');
+      } catch (_) {}
+      await _enroll(force: true);
+      throw StateError(error);
+    }
+  }
+
   Future<void> _enroll({
     bool force = false,
     AccountSession? prebuiltSession,
@@ -227,7 +285,11 @@ class AccountManager {
         credential,
         p.join(dataDir, 'lv2-cert.pem'),
       );
-      await client.deviceCertificate(credential, dataDir);
+      await client.deviceCertificate(
+        credential,
+        dataDir,
+        deviceType: deviceType,
+      );
       await privateSaveString(_sessionPath, jsonEncode(credential.toJson()));
       session = credential;
       certsReady = true;

@@ -143,6 +143,7 @@ void main() {
       final settings = await client.call('settings.get') as Map;
       expect(settings['receiveDirectory'], receiveDir);
       expect(settings['deviceName'], runtime.deviceName);
+      expect(settings['deviceType'], 4);
       expect(
         (await client.call('settings.set', {
           'key': 'deviceName',
@@ -163,6 +164,18 @@ void main() {
         '我的电脑',
       );
       expect(File('$dataDir/device-name.txt').readAsStringSync(), '我的电脑');
+      expect(
+        (await client.call('settings.set', {
+          'key': 'deviceType',
+          'value': 99,
+        }))['accepted'],
+        isFalse,
+      );
+      expect(
+        await client.call('settings.set', {'key': 'deviceType', 'value': 14}),
+        {'accepted': true, 'deviceType': 14},
+      );
+      expect((await client.call('system.getStatus') as Map)['deviceType'], 14);
       final longName = '电' * 60;
       final longResult = await client.call('settings.set', {
         'key': 'deviceName',
