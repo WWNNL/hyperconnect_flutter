@@ -39,6 +39,7 @@ class AppRuntime {
   late final QrLoginCoordinator qrLogin;
   late final RpcRouter router;
   RpcServer? rpcServer;
+  RandomAccessFile? instanceLock;
 
   final _events = StreamController<Map<String, dynamic>>.broadcast();
   Map<String, dynamic>? activeTransfer;
@@ -404,6 +405,7 @@ class AppRuntime {
       'protocolVersion': '1.0.0',
       'deviceName': _deviceName,
       'deviceType': account.deviceType,
+      'singleInstance': instanceLock != null,
       'dataDir': dataDir,
       'receiveDirectory': receiveDir,
       'socketPath': socketPath,

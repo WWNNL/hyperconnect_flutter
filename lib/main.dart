@@ -26,6 +26,25 @@ Future<void> main() async {
         ? WindowsClipboardBackend()
         : GtkClipboardBackend(),
   );
+  // Keep a single instance per data directory: two instances share the same
+  // LAN clipboard ports (SO_REUSEPORT) and split incoming packets, which can
+  // break sending clipboard contents to other PCs.
+  await Directory(runtime.dataDir).create(recursive: true);
+  final lockFile = File(
+    '${runtime.dataDir}${Platform.pathSeparator}.instance.lock',
+  );
+  RandomAccessFile? lock;
+  try {
+    lock = await lockFile.open(mode: FileMode.append);
+    await lock.lock(FileLock.exclusive, 0, 1);
+  } catch (_) {
+    try {
+      await lock?.close();
+    } catch (_) {}
+    stderr.writeln('[hyperconnect] another instance is already running');
+    exit(0);
+  }
+  runtime.instanceLock = lock;
   await runtime.start();
   runApp(HyperConnectApp(runtime: runtime));
 }
