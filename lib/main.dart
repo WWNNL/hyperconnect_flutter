@@ -460,98 +460,14 @@ class _RuntimePageState extends State<RuntimePage> {
       context: context,
       builder: (ctx) {
         final cs = Theme.of(ctx).colorScheme;
-        var switchingDeviceType = false;
-        return StatefulBuilder(
-          builder: (ctx, setDialogState) {
-            final deviceType = (_status?['deviceType'] as num?)?.toInt() ?? 4;
-            Future<void> chooseDeviceType(int type) async {
-              if (switchingDeviceType || type == deviceType) return;
-              setDialogState(() => switchingDeviceType = true);
-              try {
-                final res = await _client?.call('settings.set', {
-                  'key': 'deviceType',
-                  'value': type,
-                });
-                if (!mounted) return;
-                await _refreshAll(silent: true);
-                final accepted = res is Map && res['accepted'] == true;
-                if (accepted) {
-                  _toast(type == 14 ? '已切换为 Mac 类型，证书已更新' : '已切换为电脑类型，证书已更新');
-                } else {
-                  final reason = res is Map ? res['reason'] : null;
-                  _toast('切换设备类型失败：${reason ?? '未知错误'}');
-                }
-              } catch (e) {
-                if (mounted) _toast('切换设备类型失败：$e');
-              } finally {
-                if (mounted) setState(() {});
-                setDialogState(() => switchingDeviceType = false);
-              }
-            }
-
-            Widget option(CloseChoice? choice, String title, String subtitle) {
-              return ValueListenableBuilder<CloseChoice?>(
-                valueListenable: widget.shell.preferenceNotifier,
-                builder: (context, value, _) {
-                  final selected = value == choice;
-                  return InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => widget.shell.setPreference(choice),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        vertical: 10,
-                        horizontal: 4,
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Icon(
-                            selected
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_unchecked,
-                            size: 20,
-                            color: selected ? cs.primary : cs.outline,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  title,
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: selected
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  subtitle,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              );
-            }
-
-            Widget deviceTypeOption(int type, String title, String subtitle) {
-              final selected = deviceType == type;
+        Widget option(CloseChoice? choice, String title, String subtitle) {
+          return ValueListenableBuilder<CloseChoice?>(
+            valueListenable: widget.shell.preferenceNotifier,
+            builder: (context, value, _) {
+              final selected = value == choice;
               return InkWell(
                 borderRadius: BorderRadius.circular(10),
-                onTap: switchingDeviceType
-                    ? null
-                    : () => chooseDeviceType(type),
+                onTap: () => widget.shell.setPreference(choice),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
                     vertical: 10,
@@ -596,10 +512,127 @@ class _RuntimePageState extends State<RuntimePage> {
                   ),
                 ),
               );
+            },
+          );
+        }
+
+        return AlertDialog(
+          title: const Text('设置'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '关闭窗口时',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                option(null, '每次询问', '关闭时选择退出程序或隐藏到托盘'),
+                option(CloseChoice.tray, '隐藏到托盘', '关闭窗口后继续在后台运行'),
+                option(CloseChoice.exit, '退出程序', '关闭窗口时直接退出'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('关闭'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _showDeviceTypeDialog() async {
+    var switching = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final deviceType = (_status?['deviceType'] as num?)?.toInt() ?? 4;
+            Future<void> chooseDeviceType(int type) async {
+              if (switching || type == deviceType) return;
+              setDialogState(() => switching = true);
+              try {
+                final res = await _client?.call('settings.set', {
+                  'key': 'deviceType',
+                  'value': type,
+                });
+                if (!mounted) return;
+                await _refreshAll(silent: true);
+                final accepted = res is Map && res['accepted'] == true;
+                if (accepted) {
+                  _toast('设备类型已切换，设备证书已重新签发');
+                } else {
+                  final reason = res is Map ? res['reason'] : null;
+                  _toast('切换设备类型失败：${reason ?? '未知错误'}');
+                }
+              } catch (e) {
+                if (mounted) _toast('切换设备类型失败：$e');
+              } finally {
+                if (mounted) setState(() {});
+                setDialogState(() => switching = false);
+              }
+            }
+
+            Widget option(int type, String title, String subtitle) {
+              final selected = deviceType == type;
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: switching ? null : () => chooseDeviceType(type),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 9,
+                    horizontal: 4,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        selected
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        size: 20,
+                        color: selected ? cs.primary : cs.outline,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '$title（类型 $type）',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
             }
 
             return AlertDialog(
-              title: const Text('设置'),
+              title: const Text('设备类型'),
               content: SizedBox(
                 width: 380,
                 child: SingleChildScrollView(
@@ -607,29 +640,17 @@ class _RuntimePageState extends State<RuntimePage> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        '关闭窗口时',
+                      Text(
+                        '手机端显示的设备身份；切换会自动重新签发设备证书并重连。',
                         style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      option(null, '每次询问', '关闭时选择退出程序或隐藏到托盘'),
-                      option(CloseChoice.tray, '隐藏到托盘', '关闭窗口后继续在后台运行'),
-                      option(CloseChoice.exit, '退出程序', '关闭窗口时直接退出'),
-                      const Divider(height: 28),
-                      const Text(
-                        '设备类型（手机显示）',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      if (switchingDeviceType)
+                      const SizedBox(height: 6),
+                      if (switching)
                         Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          padding: const EdgeInsets.symmetric(vertical: 6),
                           child: Row(
                             children: [
                               const SizedBox(
@@ -650,12 +671,12 @@ class _RuntimePageState extends State<RuntimePage> {
                             ],
                           ),
                         ),
-                      deviceTypeOption(
-                        4,
-                        '电脑（PC）',
-                        '手机显示普通电脑图标，名称固定显示「我的小米笔记本」',
-                      ),
-                      deviceTypeOption(14, 'Mac', '手机显示 MacBook 图标，保留自定义设备名称'),
+                      option(1, '手机', '手机图标，使用自定义设备名称'),
+                      option(2, '平板', '平板图标，使用自定义设备名称'),
+                      option(3, '平板（大屏）', '类型 3 平板图标'),
+                      option(4, '电脑（Windows PC）', '普通电脑图标；手机上名称固定显示「我的小米笔记本」'),
+                      option(5, '电脑', '类型 5 电脑设备'),
+                      option(14, 'Mac', 'MacBook 图标，保留自定义设备名称'),
                     ],
                   ),
                 ),
@@ -1226,6 +1247,11 @@ class _RuntimePageState extends State<RuntimePage> {
           onPressed: _busy ? null : _showDeviceNameDialog,
           icon: const Icon(Icons.edit_outlined, size: 18),
           label: const Text('设备名称'),
+        ),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _showDeviceTypeDialog,
+          icon: const Icon(Icons.devices_outlined, size: 18),
+          label: const Text('设备类型'),
         ),
       ],
     );

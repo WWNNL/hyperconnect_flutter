@@ -94,8 +94,8 @@ class AccountManager {
         final parsed = savedType == null
             ? null
             : int.tryParse(savedType.trim());
-        if (parsed == xiaomiDeviceTypePc || parsed == xiaomiDeviceTypeMac) {
-          deviceType = parsed!;
+        if (parsed != null && supportedXiaomiDeviceTypes.contains(parsed)) {
+          deviceType = parsed;
           restoredType = true;
         }
       } catch (_) {}
@@ -110,9 +110,9 @@ class AccountManager {
               final parts = cert.commonNames.single.split('.');
               if (parts.length == 4) {
                 final parsed = int.tryParse(parts[3]);
-                if (parsed == xiaomiDeviceTypePc ||
-                    parsed == xiaomiDeviceTypeMac) {
-                  deviceType = parsed!;
+                if (parsed != null &&
+                    supportedXiaomiDeviceTypes.contains(parsed)) {
+                  deviceType = parsed;
                 }
               }
             }
@@ -206,7 +206,7 @@ class AccountManager {
   }
 
   Future<void> setDeviceType(int type) async {
-    if (type != xiaomiDeviceTypePc && type != xiaomiDeviceTypeMac) {
+    if (!supportedXiaomiDeviceTypes.contains(type)) {
       throw const FormatException('不支持的设备类型');
     }
     if (type == deviceType) return;
