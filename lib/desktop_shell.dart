@@ -147,6 +147,10 @@ class DesktopShell {
       onWindowShown?.call();
       return;
     }
+    if (Platform.isMacOS) {
+      onWindowShown?.call();
+      return;
+    }
     // Flutter's GTK render surface can remain black after the window was
     // unmapped. Force a tiny resize round-trip so the engine rebuilds/redraws
     // its swapchain, then restore the original size.
