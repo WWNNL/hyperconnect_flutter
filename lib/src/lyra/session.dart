@@ -685,6 +685,7 @@ class LyraSession {
       _transport!.sendBody(
         networkingProbe(
           deviceName: config.deviceName,
+          deviceType: config.deviceType,
           mitalkId: config.mitalkId,
           did4: config.didBytes,
           uid: config.session.userId,
@@ -695,7 +696,7 @@ class LyraSession {
       );
       _networkReady = true;
       stderr.writeln(
-        '[hyperconnect] session ${target.toString()} network ready (deviceName=${config.deviceName})',
+        '[hyperconnect] session ${target.toString()} network ready (deviceName=${config.deviceName}, deviceType=${config.deviceType})',
       );
       onEvent(const SessionConnected());
       return;
