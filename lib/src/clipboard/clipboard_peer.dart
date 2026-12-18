@@ -21,6 +21,14 @@ class _PeerImageOffer {
   _PeerImageOffer(this.fileName, this.mime, this.bytes);
 }
 
+class _PeerRecord {
+  final String id;
+  String address;
+  String name;
+  DateTime lastSeen;
+  _PeerRecord(this.id, this.address, this.name) : lastSeen = DateTime.now();
+}
+
 class ClipboardPeerService {
   final List<int> _key;
   String deviceName;
@@ -36,7 +44,9 @@ class ClipboardPeerService {
   final String peerId = hexLower(randomBytes(8));
   final Set<String> _seen = {};
   final List<String> _seenOrder = [];
-  String? _lastSourceAddress;
+  final Map<String, _PeerRecord> _peers = {};
+  final Set<String> _loggedDecryptErrors = {};
+  bool _loggedSendError = false;
 
   ServerSocket? _tcpServer;
   int? _tcpPort;
@@ -53,6 +63,11 @@ class ClipboardPeerService {
 
   String get id => peerId;
 
+  int get knownPeerCount => _peers.length;
+
+  List<String> get knownPeerAddresses =>
+      _peers.values.map((peer) => peer.address).toList();
+
   void updateDeviceName(String name) {
     if (name.isEmpty || name == deviceName) return;
     deviceName = name;
@@ -63,7 +78,7 @@ class ClipboardPeerService {
     if (_started || _disposed) return;
     _started = true;
     try {
-      RawDatagramSocket socket;
+      RawDatagramSocket? socket;
       try {
         socket = await RawDatagramSocket.bind(
           InternetAddress.anyIPv4,
@@ -72,15 +87,17 @@ class ClipboardPeerService {
           reusePort: !Platform.isWindows,
         );
       } catch (_) {
-        socket = await RawDatagramSocket.bind(
-          InternetAddress.anyIPv4,
-          port,
-          reuseAddress: true,
-          reusePort: false,
-        );
+        socket = null;
       }
+      socket ??= await RawDatagramSocket.bind(
+        InternetAddress.anyIPv4,
+        port,
+        reuseAddress: true,
+        reusePort: false,
+      );
       socket.broadcastEnabled = true;
       _socket = socket;
+      final bound = socket;
       // Join multicast group on every IPv4 interface (best effort).
       try {
         final interfaces = await NetworkInterface.list(
@@ -90,52 +107,130 @@ class ClipboardPeerService {
         final group = InternetAddress(clipboardPeerMulticast);
         for (final iface in interfaces) {
           try {
-            socket.joinMulticast(group, iface);
+            bound.joinMulticast(group, iface);
           } catch (_) {}
         }
       } catch (_) {}
-      _sub = socket.listen((event) {
-        if (event == RawSocketEvent.read) {
-          while (true) {
-            final d = socket.receive();
-            if (d == null) break;
-            _lastSourceAddress = d.address.address;
-            _onDatagram(d.data);
+      _sub = bound.listen(
+        (event) {
+          if (event == RawSocketEvent.read) {
+            while (true) {
+              final d = bound.receive();
+              if (d == null) break;
+              _onDatagram(d.data, d.address.address);
+            }
           }
-        }
-      });
+        },
+        onError: (Object e) {
+          if (!_disposed) {
+            stderr.writeln('[hyperconnect] clipboard peer socket error: $e');
+          }
+        },
+        onDone: () {
+          if (!_disposed) {
+            stderr.writeln('[hyperconnect] clipboard peer socket closed');
+          }
+        },
+      );
       try {
         final tcp = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
         _tcpServer = tcp;
         _tcpPort = tcp.port;
         tcp.listen(_handleTcpClient);
       } catch (_) {}
-      // Periodic hello helps peers know we exist, but clipboard packets are
-      // broadcast directly without requiring discovery first.
+      // Periodic hello lets peers learn our current address; clipboard packets
+      // are sent via broadcast, multicast and known-peer unicast.
       _announceTimer = Timer.periodic(
-        const Duration(seconds: 15),
+        const Duration(seconds: 5),
         (_) => _sendHello(),
       );
       _sendHello();
-    } catch (_) {
+    } catch (e) {
       _socket = null;
+      _started = false;
+      rethrow;
+    }
+  }
+
+  void _sendRaw(Map<String, dynamic> payload, List<InternetAddress> targets) {
+    final socket = _socket;
+    if (socket == null || _disposed || targets.isEmpty) return;
+    final data = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
+    for (final target in targets) {
+      try {
+        socket.send(data, target, port);
+        _loggedSendError = false;
+      } catch (e) {
+        if (!_loggedSendError) {
+          _loggedSendError = true;
+          stderr.writeln(
+            '[hyperconnect] clipboard peer send to ${target.address} failed: $e',
+          );
+        }
+      }
     }
   }
 
   void _sendPacket(Map<String, dynamic> payload) {
-    final socket = _socket;
-    if (socket == null || _disposed) return;
-    final data = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
-    try {
-      socket.send(data, InternetAddress('255.255.255.255'), port);
-    } catch (_) {}
-    try {
-      socket.send(data, InternetAddress(clipboardPeerMulticast), port);
-    } catch (_) {}
+    final targets = <InternetAddress>[
+      InternetAddress('255.255.255.255'),
+      InternetAddress(clipboardPeerMulticast),
+    ];
+    for (final peer in _peers.values) {
+      final addr = InternetAddress.tryParse(peer.address);
+      if (addr != null) targets.add(addr);
+    }
+    _sendRaw(payload, targets);
   }
 
-  void _sendHello() {
-    _sendPacket({'hc': 1, 't': 'hello', 'from': peerId, 'name': deviceName});
+  void _sendUnicast(Map<String, dynamic> payload, String address) {
+    final addr = InternetAddress.tryParse(address);
+    if (addr == null) return;
+    _sendRaw(payload, [addr]);
+  }
+
+  void _sendHello({String? replyTo}) {
+    final payload = {'hc': 1, 't': 'hello', 'from': peerId, 'name': deviceName};
+    if (replyTo != null) {
+      _sendUnicast(payload, replyTo);
+    } else {
+      _sendPacket(payload);
+    }
+  }
+
+  bool _rememberPeer(String id, String address, String? name) {
+    if (id.isEmpty || id == peerId) return false;
+    final existing = _peers[id];
+    if (existing == null) {
+      final safeName = (name ?? '').trim();
+      _peers[id] = _PeerRecord(id, address, safeName);
+      if (_peers.length > 64) {
+        String? oldestId;
+        DateTime? oldest;
+        for (final entry in _peers.entries) {
+          if (oldest == null || entry.value.lastSeen.isBefore(oldest)) {
+            oldest = entry.value.lastSeen;
+            oldestId = entry.key;
+          }
+        }
+        if (oldestId != null) _peers.remove(oldestId);
+      }
+      stderr.writeln(
+        '[hyperconnect] clipboard peer discovered: ${safeName.isEmpty ? id : safeName} @ $address',
+      );
+      return true;
+    }
+    var changed = false;
+    if (address.isNotEmpty && existing.address != address) {
+      existing.address = address;
+      changed = true;
+      stderr.writeln(
+        '[hyperconnect] clipboard peer moved: ${existing.name.isEmpty ? id : existing.name} -> $address',
+      );
+    }
+    if (name != null && name.trim().isNotEmpty) existing.name = name.trim();
+    existing.lastSeen = DateTime.now();
+    return changed;
   }
 
   void broadcastText(String text) {
@@ -154,10 +249,12 @@ class ClipboardPeerService {
       'data': data,
     };
     _sendPacket(packet);
-    // Duplicate once as cheap loss protection; receivers dedup by msg id.
-    Timer(const Duration(milliseconds: 120), () {
-      if (!_disposed) _sendPacket(packet);
-    });
+    // Duplicate as cheap loss protection; receivers dedup by msg id.
+    for (final delay in const [120, 700]) {
+      Timer(Duration(milliseconds: delay), () {
+        if (!_disposed) _sendPacket(packet);
+      });
+    }
   }
 
   void _remember(String msgId) {
@@ -169,7 +266,7 @@ class ClipboardPeerService {
     }
   }
 
-  void _onDatagram(Uint8List data) {
+  void _onDatagram(Uint8List data, String sourceAddress) {
     if (data.isEmpty || data.length > 8192) return;
     Map<String, dynamic> msg;
     try {
@@ -183,15 +280,28 @@ class ClipboardPeerService {
     final from = msg['from'];
     if (from is! String || from == peerId) return;
     final type = msg['t'];
-    if (type == 'hello') return;
+    final rawName = msg['name'];
+    final name = rawName is String ? rawName : null;
+    if (type == 'hello') {
+      final changed = _rememberPeer(from, sourceAddress, name);
+      if (changed) {
+        // Reply by unicast so the peer also learns our address even when
+        // broadcast/multicast is blocked in one direction.
+        _sendHello(replyTo: sourceAddress);
+      }
+      return;
+    }
     if (type == 'img') {
       final msgId = msg['msg'];
       final port = msg['port'];
       if (msgId is! String || port is! int) return;
+      _rememberPeer(from, sourceAddress, name);
       if (_seen.contains(msgId)) return;
       _remember(msgId);
-      final host = _lastSourceAddress;
-      if (host != null) {
+      final host = sourceAddress.isNotEmpty
+          ? sourceAddress
+          : _peers[from]?.address;
+      if (host != null && host.isNotEmpty) {
         stderr.writeln(
           '[hyperconnect] clipboard image offer ${msg['fileName']} from $host:$port',
         );
@@ -203,6 +313,7 @@ class ClipboardPeerService {
     final msgId = msg['msg'];
     final dataB64 = msg['data'];
     if (msgId is! String || dataB64 is! String) return;
+    _rememberPeer(from, sourceAddress, name);
     if (_seen.contains(msgId)) return;
     _remember(msgId);
     try {
@@ -216,7 +327,12 @@ class ClipboardPeerService {
       if (utf8.encode(text).length > 3072) return;
       onRemoteText(text);
     } catch (_) {
-      // Wrong account key or malformed packet: ignore.
+      // Wrong account key or malformed packet: log once per peer and ignore.
+      if (_loggedDecryptErrors.add(from)) {
+        stderr.writeln(
+          '[hyperconnect] clipboard text packet from $sourceAddress could not be decrypted',
+        );
+      }
     }
   }
 
@@ -294,9 +410,11 @@ class ClipboardPeerService {
       'size': bytes.length,
     };
     _sendPacket(packet);
-    Timer(const Duration(milliseconds: 120), () {
-      if (!_disposed) _sendPacket(packet);
-    });
+    for (final delay in const [120, 700]) {
+      Timer(Duration(milliseconds: delay), () {
+        if (!_disposed) _sendPacket(packet);
+      });
+    }
   }
 
   Future<void> _fetchImage(String host, int port, String msgId) async {
@@ -312,7 +430,12 @@ class ClipboardPeerService {
       final frame = await _readFrame(socket);
       if (frame == null) return;
       final resp = _openJson(frame);
-      if (resp == null) return;
+      if (resp == null) {
+        stderr.writeln(
+          '[hyperconnect] clipboard image response from $host:$port could not be decrypted',
+        );
+        return;
+      }
       final fileName = resp['fileName'];
       final mime = resp['mime'];
       final data = resp['data'];

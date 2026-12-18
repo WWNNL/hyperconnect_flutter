@@ -47,6 +47,7 @@ class AppRuntime {
   String _deviceName = localDeviceName();
 
   ClipboardPeerService? _peerService;
+  String? _peerKeyHex;
   bool _peerStarting = false;
   Timer? _clipTimer;
   bool _clipInitial = true;
@@ -181,12 +182,21 @@ class AppRuntime {
   }
 
   Future<void> _maybeStartPeerService() async {
-    if (_peerService != null || _peerStarting) return;
+    if (_peerStarting) return;
     _peerStarting = true;
     try {
       final pem = await readFileStringIfExists(p.join(dataDir, 'lv2-cert.pem'));
       if (pem == null || pem.isEmpty) return;
       final key = sha256Bytes(utf8.encode(pem));
+      final keyHex = hexLower(key);
+      if (_peerService != null && _peerKeyHex == keyHex) {
+        _peerService!.updateDeviceName(_deviceName);
+        return;
+      }
+      final old = _peerService;
+      _peerService = null;
+      _peerKeyHex = null;
+      if (old != null) await old.stop();
       final service = ClipboardPeerService(
         key: key,
         deviceName: _deviceName,
@@ -195,6 +205,7 @@ class AppRuntime {
       );
       await service.start();
       _peerService = service;
+      _peerKeyHex = keyHex;
       stderr.writeln(
         '[hyperconnect] LAN clipboard peer service started (id=${service.id})',
       );
@@ -208,6 +219,9 @@ class AppRuntime {
   Future<void> _pollClipboard() async {
     if (_clipPolling || !_started) return;
     _clipPolling = true;
+    if (_peerService == null) {
+      unawaited(_maybeStartPeerService());
+    }
     try {
       final update = await clipboard.readUpdate(
         lastCount: _lastClipCount,
@@ -352,6 +366,7 @@ class AppRuntime {
     _clipTimer = null;
     await _peerService?.stop();
     _peerService = null;
+    _peerKeyHex = null;
     await sessionManager.stop();
     await rpcServer?.stop();
     rpcServer = null;
@@ -379,6 +394,7 @@ class AppRuntime {
         'enabled': clipboard.enabled,
         'backend': clipboard.backend.name,
         'changeSeq': clipboard.changeSeq,
+        'lanPeers': _peerService?.knownPeerCount ?? 0,
       },
       'supervisor': sessionManager.statusJson(),
       'devicesCount': registry.sortedDevices().length,
