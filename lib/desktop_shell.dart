@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show Size;
 
+import 'package:flutter/foundation.dart' show ValueNotifier;
+
 import 'package:path/path.dart' as p;
 import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart' as wm;
@@ -15,6 +17,7 @@ enum CloseChoice { tray, exit }
 class DesktopShell {
   final String dataDir;
   final Future<CloseChoice?> Function() askClose;
+  final void Function()? onWindowShown;
 
   wm.Window? _window;
   TrayIcon? _tray;
@@ -23,14 +26,20 @@ class DesktopShell {
   ListenerId? _windowListener;
   final List<ListenerId> _trayListeners = [];
   final List<ListenerId> _menuListeners = [];
-  String? _preference; // 'tray' or 'exit'
+  final ValueNotifier<CloseChoice?> preferenceNotifier = ValueNotifier(null);
   bool _exiting = false;
   bool _askingClose = false;
   bool _disposed = false;
 
-  DesktopShell({required this.dataDir, required this.askClose});
+  DesktopShell({
+    required this.dataDir,
+    required this.askClose,
+    this.onWindowShown,
+  });
 
   String get _preferencePath => p.join(dataDir, 'close-behavior.txt');
+
+  CloseChoice? get preference => preferenceNotifier.value;
 
   Future<void> init() async {
     _window = wm.WindowManager.instance.getCurrent();
@@ -49,28 +58,34 @@ class DesktopShell {
       final file = File(_preferencePath);
       if (!await file.exists()) return;
       final value = (await file.readAsString()).trim();
-      if (value == 'tray' || value == 'exit') {
-        _preference = value;
+      if (value == 'tray') {
+        preferenceNotifier.value = CloseChoice.tray;
+      } else if (value == 'exit') {
+        preferenceNotifier.value = CloseChoice.exit;
+      } else {
+        preferenceNotifier.value = null;
       }
     } catch (_) {}
   }
 
-  Future<void> _savePreference(CloseChoice choice) async {
-    _preference = choice == CloseChoice.tray ? 'tray' : 'exit';
+  Future<void> setPreference(CloseChoice? choice) async {
+    preferenceNotifier.value = choice;
     try {
-      await privateSaveString(_preferencePath, _preference!);
+      if (choice == null) {
+        final file = File(_preferencePath);
+        if (await file.exists()) await file.delete();
+      } else {
+        await privateSaveString(
+          _preferencePath,
+          choice == CloseChoice.tray ? 'tray' : 'exit',
+        );
+      }
     } catch (e) {
       stderr.writeln('[hyperconnect] save close preference failed: $e');
     }
   }
 
-  Future<void> _resetPreference() async {
-    _preference = null;
-    try {
-      final file = File(_preferencePath);
-      if (await file.exists()) await file.delete();
-    } catch (_) {}
-  }
+  Future<void> _resetPreference() => setPreference(null);
 
   Future<void> _initTray() async {
     try {
@@ -127,8 +142,26 @@ class DesktopShell {
     final window = _window;
     if (window == null) return;
     if (window.isMinimized) window.restore();
+    final wasMaximized = window.isMaximized;
     window.show();
     window.focus();
+    if (wasMaximized) {
+      window.maximize();
+      onWindowShown?.call();
+      return;
+    }
+    // Flutter's GTK render surface can remain black after the window was
+    // unmapped. Force a tiny resize round-trip so the engine rebuilds/redraws
+    // its swapchain, then restore the original size.
+    final current = window.size.toSize();
+    window.setSize(Size(current.width, current.height - 1).toNative(), false);
+    onWindowShown?.call();
+    Timer(const Duration(milliseconds: 60), () {
+      if (_disposed || _window == null) return;
+      _window!.setSize(Size(current.width, current.height).toNative(), false);
+      _window!.focus();
+      onWindowShown?.call();
+    });
   }
 
   Future<void> _hideWindow() async {
@@ -151,13 +184,13 @@ class DesktopShell {
   Future<void> _onWindowEvent(wm.WindowEvent event) async {
     if (event is! wm.WindowCloseRequestedEvent) return;
     if (_exiting || _disposed) return;
-    final preference = _preference;
-    if (preference == 'exit') {
+    final preference = this.preference;
+    if (preference == CloseChoice.exit) {
       _exiting = true;
       await _disposeTray();
       return;
     }
-    if (preference == 'tray') {
+    if (preference == CloseChoice.tray) {
       event.request.cancel();
       await _hideWindow();
       return;
@@ -181,7 +214,7 @@ class DesktopShell {
       event.request.cancel();
       return;
     }
-    await _savePreference(choice);
+    await setPreference(choice);
     if (choice == CloseChoice.tray) {
       event.request.cancel();
       await _hideWindow();
@@ -232,5 +265,6 @@ class DesktopShell {
     }
     _windowListener = null;
     await _disposeTray();
+    preferenceNotifier.dispose();
   }
 }

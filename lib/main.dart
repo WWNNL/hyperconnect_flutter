@@ -40,29 +40,25 @@ class HyperConnectApp extends StatefulWidget {
 
 class _HyperConnectAppState extends State<HyperConnectApp> {
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
-  DesktopShell? _shell;
+  late final DesktopShell _shell;
 
   @override
   void initState() {
     super.initState();
+    _shell = DesktopShell(
+      dataDir: widget.runtime.dataDir,
+      askClose: _askClose,
+      onWindowShown: () => WidgetsBinding.instance.scheduleForcedFrame(),
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) => _initShell());
   }
 
   Future<void> _initShell() async {
-    final shell = DesktopShell(
-      dataDir: widget.runtime.dataDir,
-      askClose: _askClose,
-    );
     try {
-      await shell.init();
+      await _shell.init();
     } catch (e) {
       stderr.writeln('[hyperconnect] desktop shell init failed: $e');
     }
-    if (!mounted) {
-      await shell.dispose();
-      return;
-    }
-    _shell = shell;
   }
 
   Future<CloseChoice?> _askClose() async {
@@ -98,7 +94,7 @@ class _HyperConnectAppState extends State<HyperConnectApp> {
 
   @override
   void dispose() {
-    _shell?.dispose();
+    _shell.dispose();
     super.dispose();
   }
 
@@ -113,14 +109,15 @@ class _HyperConnectAppState extends State<HyperConnectApp> {
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFFF6F7F9),
       ),
-      home: RuntimePage(runtime: widget.runtime),
+      home: RuntimePage(runtime: widget.runtime, shell: _shell),
     );
   }
 }
 
 class RuntimePage extends StatefulWidget {
   final AppRuntime runtime;
-  const RuntimePage({super.key, required this.runtime});
+  final DesktopShell shell;
+  const RuntimePage({super.key, required this.runtime, required this.shell});
 
   @override
   State<RuntimePage> createState() => _RuntimePageState();
@@ -456,6 +453,97 @@ class _RuntimePageState extends State<RuntimePage> {
     } else if (result is Map) {
       _toast('保存失败：${result['reason'] ?? '未知错误'}');
     }
+  }
+
+  Future<void> _showSettingsDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        Widget option(CloseChoice? choice, String title, String subtitle) {
+          return ValueListenableBuilder<CloseChoice?>(
+            valueListenable: widget.shell.preferenceNotifier,
+            builder: (context, value, _) {
+              final selected = value == choice;
+              return InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => widget.shell.setPreference(choice),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    vertical: 10,
+                    horizontal: 4,
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        selected
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
+                        size: 20,
+                        color: selected ? cs.primary : cs.outline,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: selected
+                                    ? FontWeight.w600
+                                    : FontWeight.w500,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        }
+
+        return AlertDialog(
+          title: const Text('设置'),
+          content: SizedBox(
+            width: 380,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '关闭窗口时',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 4),
+                option(null, '每次询问', '关闭时选择退出程序或隐藏到托盘'),
+                option(CloseChoice.tray, '隐藏到托盘', '关闭窗口后继续在后台运行'),
+                option(CloseChoice.exit, '退出程序', '关闭窗口时直接退出'),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(),
+              child: const Text('关闭'),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   Future<void> _showDiagnostics() async {
@@ -1071,6 +1159,11 @@ class _RuntimePageState extends State<RuntimePage> {
                 ),
               ),
             ),
+          ),
+          IconButton(
+            tooltip: '设置',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: _showSettingsDialog,
           ),
           IconButton(
             tooltip: '诊断信息',
