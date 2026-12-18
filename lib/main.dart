@@ -170,6 +170,7 @@ class _RuntimePageState extends State<RuntimePage> {
   Map<String, dynamic>? _status;
   Map<String, dynamic>? _account;
   List<Map<String, dynamic>> _devices = [];
+  List<Map<String, dynamic>> _lanPeers = [];
   Map<String, dynamic>? _clipboardState;
   Map<String, dynamic>? _transfer;
   bool _busy = false;
@@ -280,6 +281,13 @@ class _RuntimePageState extends State<RuntimePage> {
             for (final d in list) Map<String, dynamic>.from(d as Map),
         ];
         _clipboardState = Map<String, dynamic>.from(clipboard as Map);
+        final peerList = _clipboardState?['lanPeerList'];
+        if (peerList is List) {
+          _lanPeers = [
+            for (final p in peerList)
+              if (p is Map) Map<String, dynamic>.from(p),
+          ];
+        }
         final t = Map<String, dynamic>.from(transfer as Map);
         if (t['running'] == true) {
           _transfer = {...?_transfer, ...t};
@@ -1118,6 +1126,121 @@ class _RuntimePageState extends State<RuntimePage> {
     );
   }
 
+  Widget _buildLanPeersCard(List<Map<String, dynamic>> peers) {
+    final cs = Theme.of(context).colorScheme;
+    final others = peers.where((peer) {
+      final platform = '${peer['platform'] ?? ''}'.toLowerCase();
+      return platform != 'phone' && platform != 'android' && platform != 'ios';
+    }).toList();
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                '互联电脑',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              if (others.isNotEmpty) ...[
+                const SizedBox(width: 8),
+                _statusPill('${others.length}', cs.primary),
+              ],
+              const Spacer(),
+              Text(
+                '同一局域网',
+                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+              ),
+            ],
+          ),
+          if (others.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Text(
+                '暂未发现同一局域网内的其他 HyperConnect 电脑',
+                style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+              ),
+            )
+          else
+            for (var i = 0; i < others.length; i++) ...[
+              if (i > 0)
+                Divider(height: 1, color: Colors.black.withValues(alpha: 0.05)),
+              _buildLanPeerTile(others[i]),
+            ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLanPeerTile(Map<String, dynamic> peer) {
+    final cs = Theme.of(context).colorScheme;
+    final rawName = '${peer['name'] ?? ''}'.trim();
+    final addr = '${peer['address'] ?? ''}';
+    final name = rawName.isEmpty
+        ? addr
+        : rawName.replaceFirst(RegExp(r'\.local$'), '');
+    final platform = '${peer['platform'] ?? ''}'.toLowerCase();
+    final platformLabel = switch (platform) {
+      'macos' => 'macOS',
+      'windows' => 'Windows',
+      'linux' => 'Linux',
+      _ => '电脑',
+    };
+    final icon = switch (platform) {
+      'macos' => Icons.laptop_mac,
+      'windows' => Icons.desktop_windows,
+      'linux' => Icons.computer,
+      _ => Icons.computer,
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 4),
+      child: Row(
+        children: [
+          _iconTile(
+            icon,
+            background: cs.primaryContainer,
+            foreground: cs.onPrimaryContainer,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '$platformLabel${addr.isEmpty ? '' : ' · $addr'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.circle, size: 8, color: Colors.green.shade600),
+              const SizedBox(width: 5),
+              Text(
+                '已连接',
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildClipboardCard(bool enabled) {
     final cs = Theme.of(context).colorScheme;
     return _card(
@@ -1395,6 +1518,8 @@ class _RuntimePageState extends State<RuntimePage> {
               _buildAccountCard(),
               const SizedBox(height: 16),
               _buildDevicesCard(_devices),
+              const SizedBox(height: 16),
+              _buildLanPeersCard(_lanPeers),
               const SizedBox(height: 16),
               _buildClipboardCard(clipboardEnabled),
               if (transferRunning) ...[

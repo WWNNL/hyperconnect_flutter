@@ -71,6 +71,49 @@ class ClipboardPeerService {
   List<String> get knownPeerAddresses =>
       _peers.values.map((peer) => peer.address).toList();
 
+  List<Map<String, dynamic>> peerListJson() {
+    final result = <Map<String, dynamic>>[];
+    for (final peer in _peers.values) {
+      String platform = '';
+      String backend = '';
+      final infoRaw = _lastPeerStatus[peer.id];
+      if (infoRaw != null) {
+        try {
+          final info = jsonDecode(infoRaw);
+          if (info is Map) {
+            platform = info['platform']?.toString() ?? '';
+            backend = info['backend']?.toString() ?? '';
+          }
+        } catch (_) {}
+      }
+      if (platform.isEmpty) {
+        final lower = backend.toLowerCase();
+        if (lower.contains('mac')) {
+          platform = 'macos';
+        } else if (lower.contains('win')) {
+          platform = 'windows';
+        } else if (lower.contains('gtk') ||
+            lower.contains('wayland') ||
+            lower.contains('xclip') ||
+            lower.contains('wl-')) {
+          platform = 'linux';
+        }
+      }
+      result.add({
+        'id': peer.id,
+        'name': peer.name.isEmpty ? peer.address : peer.name,
+        'address': peer.address,
+        'platform': platform,
+        'backend': backend,
+        'lastSeen': peer.lastSeen.millisecondsSinceEpoch,
+      });
+    }
+    result.sort(
+      (a, b) => (b['lastSeen'] as int).compareTo(a['lastSeen'] as int),
+    );
+    return result;
+  }
+
   void updateDeviceName(String name) {
     if (name.isEmpty || name == deviceName) return;
     deviceName = name;

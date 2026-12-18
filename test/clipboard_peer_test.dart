@@ -52,6 +52,9 @@ void main() {
       backendA.setText(markerA);
       await waitFor(() => backendB.text == markerA);
       expect(backendB.text, markerA);
+      expect(a.lanPeerList, isNotEmpty);
+      expect(a.lanPeerList.first['address'], isNotEmpty);
+      expect(a.lanPeerList.first['platform'], 'linux');
 
       const markerB = 'from-pc-b-67890';
       backendB.setText(markerB);

@@ -109,6 +109,9 @@ class AppRuntime {
 
   String get deviceName => _deviceName;
 
+  List<Map<String, dynamic>> get lanPeerList =>
+      _peerService?.peerListJson() ?? const [];
+
   Future<void> setDeviceType(int type) async {
     await account.setDeviceType(type);
     sessionManager.requestReconnect();
@@ -209,6 +212,11 @@ class AppRuntime {
           'seq': clipboard.changeSeq,
           'enabled': clipboard.enabled,
           'backend': clipboard.backend.name,
+          'platform': Platform.isMacOS
+              ? 'macos'
+              : Platform.isWindows
+              ? 'windows'
+              : 'linux',
           'pollMs': _lastClipPoll.millisecondsSinceEpoch,
           'polling': _clipPolling,
           'lastKind': _lastLocalClipKind,
@@ -415,6 +423,7 @@ class AppRuntime {
         'backend': clipboard.backend.name,
         'changeSeq': clipboard.changeSeq,
         'lanPeers': _peerService?.knownPeerCount ?? 0,
+        'lanPeerList': lanPeerList,
       },
       'supervisor': sessionManager.statusJson(),
       'devicesCount': registry.sortedDevices().length,

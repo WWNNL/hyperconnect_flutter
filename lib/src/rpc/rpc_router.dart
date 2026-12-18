@@ -209,6 +209,8 @@ class RpcRouter {
     'backend': runtime.clipboard.backend.name,
     'changeSeq': runtime.clipboard.changeSeq,
     'lastEvent': runtime.lastClipboardState,
+    'lanPeers': runtime.lanPeerList.length,
+    'lanPeerList': runtime.lanPeerList,
   };
 
   dynamic _clipboardSetEnabled(Map<String, dynamic> params) {
