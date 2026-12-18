@@ -11,11 +11,29 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'desktop_shell.dart';
+import 'src/clipboard/clipboard_backend.dart';
 import 'src/clipboard/gtk_clipboard_backend.dart';
 import 'src/clipboard/macos_clipboard_backend.dart';
 import 'src/clipboard/windows_clipboard_backend.dart';
 import 'src/runtime.dart';
 import 'src/rpc/rpc_client.dart';
+
+bool _hasCommand(String name) {
+  final path = Platform.environment['PATH'] ?? '/usr/bin:/bin';
+  for (final dir in path.split(Platform.isWindows ? ';' : ':')) {
+    if (dir.isEmpty) continue;
+    if (File('$dir/$name').existsSync()) return true;
+  }
+  return false;
+}
+
+ClipboardBackend _linuxClipboardBackend() {
+  final wayland = (Platform.environment['WAYLAND_DISPLAY'] ?? '').isNotEmpty;
+  if (wayland && _hasCommand('wl-paste') && _hasCommand('wl-copy')) {
+    return ProcessClipboardBackend();
+  }
+  return GtkClipboardBackend();
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -24,7 +42,7 @@ Future<void> main() async {
         ? MacClipboardBackend()
         : Platform.isWindows
         ? WindowsClipboardBackend()
-        : GtkClipboardBackend(),
+        : _linuxClipboardBackend(),
   );
   // Keep a single instance per data directory: two instances share the same
   // LAN clipboard ports (SO_REUSEPORT) and split incoming packets, which can
