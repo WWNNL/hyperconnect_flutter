@@ -192,6 +192,54 @@ try {
     }
   }
 
+  Future<bool> _writeTextJxa(String text) async {
+    final b64 = base64.encode(utf8.encode(text));
+    final script =
+        '''
+ObjC.import('AppKit');
+function isNil(x) {
+  if (!x) return true;
+  try {
+    var n = x.isNil;
+    if (typeof n === 'function') return !!n.call(x);
+    if (typeof n === 'boolean') return n;
+  } catch (e) {}
+  return false;
+}
+try {
+  var data = \$.NSData.alloc.initWithBase64EncodedStringOptions('$b64', 0);
+  if (isNil(data)) {
+    JSON.stringify({ok: false});
+  } else {
+    var s = \$.NSString.alloc.initWithDataEncoding(data, \$.NSUTF8StringEncoding);
+    if (isNil(s)) {
+      JSON.stringify({ok: false});
+    } else {
+      var pb = \$.NSPasteboard.generalPasteboard;
+      pb.clearContents;
+      var ok = pb.setStringForType(s, 'public.utf8-plain-text');
+      JSON.stringify({ok: !!ok});
+    }
+  }
+} catch (e) {
+  JSON.stringify({ok: false});
+}
+''';
+    try {
+      final r = await _runCmd('/usr/bin/osascript', [
+        '-l',
+        'JavaScript',
+        '-e',
+        script,
+      ], timeout: const Duration(seconds: 5));
+      return r != null &&
+          r.exitCode == 0 &&
+          r.stdout.trim().contains('"ok":true');
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<bool> _runSetPasteboardJxa({
     required String pngPath,
     String? tiffPath,
