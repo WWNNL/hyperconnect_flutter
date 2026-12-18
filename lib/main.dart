@@ -415,9 +415,10 @@ class _RuntimePageState extends State<RuntimePage> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         title: const Text('诊断信息'),
         content: SizedBox(
-          width: 520,
+          width: 420,
           child: SingleChildScrollView(
             child: SelectableText(
               lines.join('\n'),
@@ -1293,9 +1294,10 @@ class _SendFilesDialogState extends State<SendFilesDialog> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return AlertDialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       title: const Text('发送文件'),
       content: SizedBox(
-        width: 480,
+        width: 420,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1576,7 +1578,7 @@ class _QrLoginDialogState extends State<QrLoginDialog> {
         children: [Icon(Icons.qr_code_2), SizedBox(width: 8), Text('扫码登录小米账号')],
       ),
       content: SizedBox(
-        width: 420,
+        width: 380,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,

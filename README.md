@@ -50,6 +50,7 @@ hyperconnect_flutter/
 
 ## RPC 接口
 
+- 窗口默认竖屏尺寸（Linux/Windows/macOS 均为 520×880，可自由拉伸），界面按窄窗口自适应，弹窗宽度同步收窄。
 - Socket 默认路径：`$XDG_RUNTIME_DIR/hyperconnect-flutter.sock`，否则 `/tmp/hyperconnect-flutter-<uid>.sock`（可用 `--socket` / `HYPERCONNECT_SOCKET` 覆盖）。
 - 帧格式：`[4 字节大端长度][UTF-8 JSON]`，`{"jsonrpc":"2.0","id":...,"method":"...","params":{...}}`。
 - 错误码：`-32601` 方法不存在、`-32602` 参数错误、`-32000` 运行时/功能失败。
