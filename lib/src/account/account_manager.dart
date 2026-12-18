@@ -24,32 +24,45 @@ class AccountManager {
   String? certsError;
   bool _enrolling = false;
 
-  AccountManager({required this.dataDir, HttpTransport? http, AccountClient? client})
-      : client = client ?? AccountClient(http ?? IoHttpTransport());
+  AccountManager({
+    required this.dataDir,
+    HttpTransport? http,
+    AccountClient? client,
+  }) : client = client ?? AccountClient(http ?? IoHttpTransport());
 
   Stream<Map<String, dynamic>> get statusChanges => _events.stream;
 
   String? get displayName => nickName ?? userId;
 
-  bool get isReady => privacyAgreed && loggedIn && certsReady && session != null;
+  bool get isReady =>
+      privacyAgreed && loggedIn && certsReady && session != null;
 
   Map<String, dynamic> statusJson() => {
-        'loggedIn': loggedIn,
-        'userId': userId,
-        'cUserId': cUserId,
-        'displayName': displayName,
-        'tokenAvailable': certsReady,
-        'certsReady': certsReady,
-        'certsError': certsError,
-        'nickName': nickName,
-        'hasPassToken': passToken != null && passToken!.isNotEmpty,
-      };
+    'loggedIn': loggedIn,
+    'userId': userId,
+    'cUserId': cUserId,
+    'displayName': displayName,
+    'tokenAvailable': certsReady,
+    'certsReady': certsReady,
+    'certsError': certsError,
+    'nickName': nickName,
+    'hasPassToken': passToken != null && passToken!.isNotEmpty,
+  };
 
   void _emit() {
     if (!_events.isClosed) _events.add(statusJson());
   }
 
   String get _sessionPath => p.join(dataDir, 'session.json');
+  String get _passTokenPath => p.join(dataDir, 'pass-token.txt');
+
+  Future<void> _persistPassToken() async {
+    final token = passToken;
+    if (token == null || token.isEmpty) return;
+    try {
+      await privateSaveString(_passTokenPath, token);
+    } catch (_) {}
+  }
 
   /// Restores a previously enrolled session from disk (no network calls).
   Future<bool> restoreCachedSession() async {
@@ -64,6 +77,12 @@ class AccountManager {
       userId = cached.userId;
       cUserId = cached.cUserId;
       session = cached;
+      try {
+        final savedToken = await readFileStringIfExists(_passTokenPath);
+        if (savedToken != null && savedToken.trim().isNotEmpty) {
+          passToken = savedToken.trim();
+        }
+      } catch (_) {}
       certsReady = true;
       certsError = null;
       _emit();
@@ -93,12 +112,15 @@ class AccountManager {
       return;
     }
     final credentialsChanged =
-        uid != this.userId || token != this.passToken || cUserId != this.cUserId;
+        uid != this.userId ||
+        token != this.passToken ||
+        cUserId != this.cUserId;
     this.loggedIn = true;
     this.userId = uid;
     this.cUserId = cUserId ?? this.cUserId;
     this.passToken = token;
     if (nickName != null) this.nickName = nickName;
+    await _persistPassToken();
     if (!credentialsChanged && certsReady && session != null) {
       _emit();
       return;
@@ -115,6 +137,10 @@ class AccountManager {
     session = null;
     certsReady = false;
     certsError = null;
+    try {
+      final tokenFile = File(_passTokenPath);
+      if (await tokenFile.exists()) await tokenFile.delete();
+    } catch (_) {}
     _emit();
   }
 
@@ -129,23 +155,30 @@ class AccountManager {
     cUserId = session.cUserId;
     if (passToken != null && passToken.isNotEmpty) this.passToken = passToken;
     if (nickName != null && nickName.isNotEmpty) this.nickName = nickName;
+    await _persistPassToken();
     await _enroll(prebuiltSession: session, force: true);
   }
 
   Future<void> refreshCertificates() async {
-    if (!loggedIn || userId == null || passToken == null) {
-      throw StateError('Not logged in');
+    if (!loggedIn || userId == null) {
+      throw StateError('尚未登录，无法刷新证书');
     }
     await _enroll(force: true);
+    if (!certsReady) {
+      throw StateError(certsError ?? '刷新证书失败');
+    }
   }
 
-  Future<void> _enroll({bool force = false, AccountSession? prebuiltSession}) async {
+  Future<void> _enroll({
+    bool force = false,
+    AccountSession? prebuiltSession,
+  }) async {
     if (_enrolling) return;
     _enrolling = true;
     try {
       certsError = null;
-      AccountSession? cached;
       if (!force) {
+        AccountSession? cached;
         try {
           cached = await client.readSession(_sessionPath);
         } catch (_) {
@@ -157,24 +190,46 @@ class AccountManager {
               await File(p.join(dataDir, 'device-cert.pem')).exists();
           if (!hasCerts) cached = null;
         }
+        if (cached != null) {
+          session = cached;
+          certsReady = true;
+          certsError = null;
+          _emit();
+          return;
+        }
       }
-      if (cached != null) {
-        session = cached;
-        certsReady = true;
-        certsError = null;
-        _emit();
-        return;
+      AccountSession credential;
+      if (prebuiltSession != null) {
+        credential = prebuiltSession;
+      } else if (passToken != null && passToken!.isNotEmpty) {
+        credential = await client.loginWithPassToken(
+          userId: userId!,
+          cUserId: cUserId,
+          passToken: passToken!,
+        );
+      } else {
+        // QR login sessions do not always keep a passToken across restarts.
+        // Refresh can reuse the cached serviceToken/ssecurity to re-issue certs.
+        AccountSession? cached = session;
+        if (cached == null) {
+          try {
+            cached = await client.readSession(_sessionPath);
+          } catch (_) {
+            cached = null;
+          }
+        }
+        if (cached == null || cached.userId != userId) {
+          throw StateError('登录凭证不可用，请重新扫码登录');
+        }
+        credential = cached;
       }
-      final fresh = prebuiltSession ??
-          await client.loginWithPassToken(
-            userId: userId!,
-            cUserId: cUserId,
-            passToken: passToken!,
-          );
-      await client.accountCertificate(fresh, p.join(dataDir, 'lv2-cert.pem'));
-      await client.deviceCertificate(fresh, dataDir);
-      await privateSaveString(_sessionPath, jsonEncode(fresh.toJson()));
-      session = fresh;
+      await client.accountCertificate(
+        credential,
+        p.join(dataDir, 'lv2-cert.pem'),
+      );
+      await client.deviceCertificate(credential, dataDir);
+      await privateSaveString(_sessionPath, jsonEncode(credential.toJson()));
+      session = credential;
       certsReady = true;
       certsError = null;
       _emit();
