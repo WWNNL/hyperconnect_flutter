@@ -346,8 +346,7 @@ IncomingChannel? incomingChannel(
       'com.milink.service:universalClipboard') {
     service = 'com.milink.service:universalClipboard';
   } else if (utf8.decode(serviceName, allowMalformed: true) ==
-          phoneShareService &&
-      destination != 0) {
+      phoneShareService) {
     service = phoneShareService;
   } else {
     return null;
@@ -526,7 +525,7 @@ class FileReceiver {
     );
     r._listenerPort = port;
     stderr.writeln(
-      '[hyperconnect] file receiver listening on $port for ${peer.address}',
+      '[hyperconnect] file receiver listening on ${local.address}:$port for ${peer.address}',
     );
     r._acceptSub = listener.listen((socket) {
       if (r._done ||

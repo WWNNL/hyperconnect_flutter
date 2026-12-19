@@ -146,6 +146,36 @@ void main() {
       throwsFormatException,
     );
 
+    // Phone-initiated file share uses its phoneShareService name with dst 0.
+    final phoneSync = Uint8List.fromList([
+      ...wireInteger(1, 15000),
+      ...wireInteger(2, 48),
+      ...wireInteger(3, 1),
+      ...wireMessage(4, utf8.encode(phoneShareService)),
+      ...wireMessage(5, feature),
+      ...wireMessage(6, encrypted),
+    ]);
+    final phoneInner = Uint8List.fromList([
+      ...wireInteger(1, 5),
+      ...wireMessage(6, phoneSync),
+    ]);
+    final phoneLogical = Uint8List.fromList([
+      ...wireInteger(1, 4),
+      ...wireInteger(2, 0),
+      ...wireInteger(3, 888),
+      ...wireMessage(5, phoneInner),
+    ]);
+    final phoneIncoming = incomingChannel(
+      phoneLogical,
+      sessionKey,
+      phoneDevice.point,
+      0,
+    );
+    expect(phoneIncoming, isNotNull);
+    expect(phoneIncoming!.peerId, 4);
+    expect(phoneIncoming.nonce, 888);
+    expect(phoneIncoming.service, phoneShareService);
+
     // Verify reply proof produced by our side.
     final reply = syncReplyForService(
       key32: sessionKey,
