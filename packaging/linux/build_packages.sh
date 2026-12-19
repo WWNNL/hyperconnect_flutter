@@ -61,57 +61,6 @@ else
 fi
 
 # ---------- .rpm installer ----------
-if command -v rpmbuild >/dev/null 2>&1; then
-  RPM_TOP="$TMP/rpmbuild"
-  mkdir -p "$RPM_TOP"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-  mkdir -p "$RPM_TOP/SOURCES/hyperconnect-flutter"
-  cp -a "$BUNDLE/." "$RPM_TOP/SOURCES/hyperconnect-flutter/"
-  cp "$ICON" "$RPM_TOP/SOURCES/hyperconnect-flutter.png"
-  cp "$DESKTOP" "$RPM_TOP/SOURCES/hyperconnect-flutter.desktop"
-  cat > "$RPM_TOP/SPECS/hyperconnect-flutter.spec" <<SPEC
-%global debug_package %{nil}
-%global __strip /bin/true
-%global __os_install_post %{nil}
-%global _build_id_links none
-
-Name:           hyperconnect-flutter
-Version:        ${VERSION}
-Release:        1
-Summary:        Xiaomi HyperConnect desktop client (Flutter implementation)
-License:        Proprietary
-BuildArch:      x86_64
-AutoReqProv:    no
-Requires:       gtk3, libX11, libXi, mesa-libGL, mesa-libEGL, xz-libs
-
-%description
-File transfer, cross-device clipboard, device discovery and LAN PC-to-PC
-clipboard sync for Xiaomi HyperConnect devices.
-
-%prep
-
-%install
-rm -rf %{buildroot}
-mkdir -p %{buildroot}/opt/hyperconnect-flutter
-mkdir -p %{buildroot}/usr/bin
-mkdir -p %{buildroot}/usr/share/applications
-mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
-cp -a %{_sourcedir}/hyperconnect-flutter/. %{buildroot}/opt/hyperconnect-flutter/
-ln -s /opt/hyperconnect-flutter/hyperconnect_flutter %{buildroot}/usr/bin/hyperconnect-flutter
-install -m 0644 %{_sourcedir}/hyperconnect-flutter.desktop %{buildroot}/usr/share/applications/hyperconnect-flutter.desktop
-install -m 0644 %{_sourcedir}/hyperconnect-flutter.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/hyperconnect-flutter.png
-
-%files
-/opt/hyperconnect-flutter
-/usr/bin/hyperconnect-flutter
-/usr/share/applications/hyperconnect-flutter.desktop
-/usr/share/icons/hicolor/256x256/apps/hyperconnect-flutter.png
-SPEC
-  rpmbuild -bb --define "_topdir $RPM_TOP" "$RPM_TOP/SPECS/hyperconnect-flutter.spec" >/dev/null
-  RPM_FILE="$(find "$RPM_TOP/RPMS" -name 'hyperconnect-flutter-*.rpm' | head -1)"
-  cp "$RPM_FILE" "$DIST/installer/hyperconnect_flutter-${VERSION}-1.x86_64.rpm"
-  echo "Built rpm: $DIST/installer/hyperconnect_flutter-${VERSION}-1.x86_64.rpm"
-else
-  echo "rpmbuild not found; skipping .rpm" >&2
-fi
+bash "$ROOT/packaging/linux/build_rpm.sh"
 
 ls -lh "$DIST/portable" "$DIST/installer"

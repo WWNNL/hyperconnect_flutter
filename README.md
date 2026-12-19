@@ -152,7 +152,11 @@ git push origin v0.2.0
 ```bash
 bash packaging/linux/build_packages.sh
 # 产物位于 dist/linux/{portable,installer}/
+# 也可单独构建 rpm（使用当前环境的 rpmbuild）：
+bash packaging/linux/build_rpm.sh
 ```
+GitHub Actions 中 Linux RPM 通过 `fedora:latest` 容器内安装的最新 `rpm-build` 构建，避免使用 Ubuntu 自带的旧版 rpm 工具链。
+
 Windows 打包脚本为 `packaging/windows/build_packages.ps1`（需要 Inno Setup），macOS 为 `packaging/macos/build_packages.sh`（使用系统自带 ditto/hdiutil/pkgbuild）。
 
 ### 3) Flutter Windows 桌面 App

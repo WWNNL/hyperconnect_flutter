@@ -17,11 +17,19 @@ jobs:
       - name: Install Linux build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libx11-dev libxi-dev rpm
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libx11-dev libxi-dev
       - run: flutter pub get
       - run: flutter build linux --release
-      - name: Build portable and installer packages
+      - name: Build portable and deb packages
         run: bash packaging/linux/build_packages.sh
+      - name: Build RPM with latest Fedora rpmbuild
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            fedora:latest \
+            bash -lc 'dnf install -y rpm-build >/dev/null && bash packaging/linux/build_rpm.sh'
       - uses: actions/upload-artifact@v7
         with:
           name: hyperconnect_flutter-linux-portable
