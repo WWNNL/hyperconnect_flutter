@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [ main ]
-    tags: [ 'v*' ]
+    tags: [ 'v*', '[0-9]*' ]
 
 jobs:
   linux:
@@ -83,7 +83,7 @@ jobs:
           path: dist/macos/installer/*
 
   release:
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    if: github.ref_type == 'tag'
     needs: [ linux, windows, macos ]
     runs-on: ubuntu-latest
     permissions:
@@ -100,17 +100,18 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Release tag must look like v1.2.3, got: $TAG" >&2
-            exit 1
-          fi
           VERSION="$(awk '/^version:/ {gsub(/\r/,"",$2); split($2,a,"+"); print a[1]; exit}' pubspec.yaml)"
-          if [ "$TAG" != "v$VERSION" ]; then
-            echo "Tag $TAG does not match pubspec.yaml version v$VERSION" >&2
-            exit 1
-          fi
+          TAG_VERSION="${TAG#v}"
+          case "$TAG_VERSION" in
+            "$VERSION"|"$VERSION".*) ;;
+            *)
+              echo "Tag $TAG does not match pubspec.yaml version $VERSION" >&2
+              exit 1
+              ;;
+          esac
           python3 packaging/release_manifest.py release-input release-output \
             --version "$VERSION" \
+            --display-version "$TAG_VERSION" \
             --tag "$TAG" \
             --repo "$GITHUB_REPOSITORY"
           ls -lh release-output

@@ -28,6 +28,11 @@ def main() -> None:
     parser.add_argument("input_dir", type=pathlib.Path)
     parser.add_argument("output_dir", type=pathlib.Path)
     parser.add_argument("--version", required=True)
+    parser.add_argument(
+        "--display-version",
+        default=None,
+        help="Version written to update.json (defaults to --version)",
+    )
     parser.add_argument("--tag", required=True)
     parser.add_argument("--repo", required=True, help="GitHub repo: owner/name")
     args = parser.parse_args()
@@ -89,7 +94,7 @@ def main() -> None:
 
     manifest = {
         "schema": 1,
-        "version": args.version,
+        "version": args.display_version or args.version,
         "tag": args.tag,
         "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
@@ -130,7 +135,9 @@ def main() -> None:
         "\n".join(checksum_lines) + "\n", encoding="utf-8"
     )
 
-    print(f"version={args.version} tag={args.tag}")
+    print(
+        f"version={args.display_version or args.version} package_version={args.version} tag={args.tag}"
+    )
     for path in sorted(args.output_dir.iterdir()):
         if path.is_file():
             print(f"{path.name} ({path.stat().st_size} bytes)")

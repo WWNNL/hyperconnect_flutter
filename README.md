@@ -138,7 +138,7 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-- 标签必须与 `pubspec.yaml` 的版本前缀一致（`v0.2.0` ↔ `0.2.0+1`），否则 Release 任务会失败；
+- 标签必须与 `pubspec.yaml` 的版本前缀一致（`v0.2.0` / `0.2.0` ↔ `0.2.0+1`，也可带额外增量后缀如 `0.2.0.01`），否则 Release 任务会失败；
 - 清单地址：`https://github.com/WWNNL/hyperconnect_flutter/releases/latest/download/update.json`；
 - 每个平台产物包含文件名、下载 URL、大小和 SHA-256，可用于后续应用内更新检测。
 

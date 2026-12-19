@@ -853,6 +853,7 @@ class _RuntimePageState extends State<RuntimePage> {
     final account = _account;
     final lines = <String>[
       '后台服务: ${_connected ? '已连接' : '未连接'}',
+      '软件版本: ${_status?['hostVersion'] ?? '未知'}',
       '设备名称: ${_status?['deviceName'] ?? widget.runtime.deviceName}',
       'Socket: ${widget.runtime.socketPath}',
       '账号: ${account?['loggedIn'] == true ? '已登录' : '未登录'} · '
