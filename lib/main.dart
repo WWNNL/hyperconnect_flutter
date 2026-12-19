@@ -15,6 +15,7 @@ import 'src/clipboard/clipboard_backend.dart';
 import 'src/clipboard/gtk_clipboard_backend.dart';
 import 'src/clipboard/macos_clipboard_backend.dart';
 import 'src/clipboard/windows_clipboard_backend.dart';
+import 'src/core/autostart.dart';
 import 'src/runtime.dart';
 import 'src/rpc/rpc_client.dart';
 
@@ -501,6 +502,15 @@ class _RuntimePageState extends State<RuntimePage> {
   }
 
   Future<void> _showSettingsDialog() async {
+    final autostart = AutostartService();
+    bool? autostartEnabled;
+    try {
+      autostartEnabled = await autostart.isEnabled();
+    } catch (_) {
+      autostartEnabled = false;
+    }
+    var autostartBusy = false;
+    String? autostartError;
     await showDialog<void>(
       context: context,
       builder: (ctx) {
@@ -561,31 +571,128 @@ class _RuntimePageState extends State<RuntimePage> {
           );
         }
 
-        return AlertDialog(
-          title: const Text('设置'),
-          content: SizedBox(
-            width: 380,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '关闭窗口时',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) {
+            final supported = autostart.isSupported;
+            Future<void> toggleAutostart(bool value) async {
+              if (autostartBusy) return;
+              final previous = autostartEnabled ?? false;
+              setDialogState(() {
+                autostartBusy = true;
+                autostartError = null;
+              });
+              try {
+                await autostart.setEnabled(value);
+                final actual = await autostart.isEnabled();
+                autostartEnabled = actual;
+                if (mounted) {
+                  _toast(actual ? '已开启开机自启动' : '已关闭开机自启动');
+                }
+              } catch (e) {
+                autostartEnabled = previous;
+                autostartError = '设置失败：$e';
+              } finally {
+                autostartBusy = false;
+                if (ctx.mounted) setDialogState(() {});
+              }
+            }
+
+            return AlertDialog(
+              title: const Text('设置'),
+              content: SizedBox(
+                width: 380,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '关闭窗口时',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      option(null, '每次询问', '关闭时选择退出程序或隐藏到托盘'),
+                      option(CloseChoice.tray, '隐藏到托盘', '关闭窗口后继续在后台运行'),
+                      option(CloseChoice.exit, '退出程序', '关闭窗口时直接退出'),
+                      const SizedBox(height: 8),
+                      Divider(
+                        height: 1,
+                        color: Colors.black.withValues(alpha: 0.06),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  '开机自启动',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  supported
+                                      ? '登录系统后自动启动 HyperConnect'
+                                      : '当前平台不支持开机自启动',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                if (autostartError != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    autostartError!,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: cs.error,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (autostartBusy)
+                            const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          else
+                            Switch(
+                              value: autostartEnabled == true,
+                              onChanged:
+                                  (!supported || autostartEnabled == null)
+                                  ? null
+                                  : toggleAutostart,
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 4),
-                option(null, '每次询问', '关闭时选择退出程序或隐藏到托盘'),
-                option(CloseChoice.tray, '隐藏到托盘', '关闭窗口后继续在后台运行'),
-                option(CloseChoice.exit, '退出程序', '关闭窗口时直接退出'),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(ctx).pop(),
+                  child: const Text('关闭'),
+                ),
               ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('关闭'),
-            ),
-          ],
+            );
+          },
         );
       },
     );
