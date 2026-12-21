@@ -16,6 +16,7 @@ import 'src/clipboard/gtk_clipboard_backend.dart';
 import 'src/clipboard/macos_clipboard_backend.dart';
 import 'src/clipboard/windows_clipboard_backend.dart';
 import 'src/core/autostart.dart';
+import 'src/core/macos_dock.dart';
 import 'src/runtime.dart';
 import 'src/rpc/rpc_client.dart';
 
@@ -36,8 +37,11 @@ ClipboardBackend _linuxClipboardBackend() {
   return GtkClipboardBackend();
 }
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final startHidden =
+      args.contains('--hidden') ||
+      Platform.environment['HYPERCONNECT_START_HIDDEN'] == '1';
   final runtime = AppRuntime(
     clipboardBackend: Platform.isMacOS
         ? MacClipboardBackend()
@@ -49,9 +53,9 @@ Future<void> main() async {
   // LAN clipboard ports (SO_REUSEPORT) and split incoming packets, which can
   // break sending clipboard contents to other PCs.
   await Directory(runtime.dataDir).create(recursive: true);
-  final lockFile = File(
-    '${runtime.dataDir}${Platform.pathSeparator}.instance.lock',
-  );
+  final sep = Platform.pathSeparator;
+  final requestFile = File('${runtime.dataDir}${sep}show-window.request');
+  final lockFile = File('${runtime.dataDir}${sep}.instance.lock');
   RandomAccessFile? lock;
   try {
     lock = await lockFile.open(mode: FileMode.append);
@@ -60,17 +64,34 @@ Future<void> main() async {
     try {
       await lock?.close();
     } catch (_) {}
-    stderr.writeln('[hyperconnect] another instance is already running');
+    try {
+      await requestFile.writeAsString(DateTime.now().toIso8601String());
+    } catch (_) {}
+    stderr.writeln(
+      '[hyperconnect] another instance is already running; requested existing window to show',
+    );
     exit(0);
   }
   runtime.instanceLock = lock;
+  try {
+    if (await requestFile.exists()) await requestFile.delete();
+  } catch (_) {}
+  if (Platform.isMacOS) {
+    final dock = MacDockPreference(runtime.dataDir);
+    await dock.apply(await dock.load());
+  }
   await runtime.start();
-  runApp(HyperConnectApp(runtime: runtime));
+  runApp(HyperConnectApp(runtime: runtime, startHidden: startHidden));
 }
 
 class HyperConnectApp extends StatefulWidget {
   final AppRuntime runtime;
-  const HyperConnectApp({super.key, required this.runtime});
+  final bool startHidden;
+  const HyperConnectApp({
+    super.key,
+    required this.runtime,
+    this.startHidden = false,
+  });
 
   @override
   State<HyperConnectApp> createState() => _HyperConnectAppState();
@@ -94,6 +115,11 @@ class _HyperConnectAppState extends State<HyperConnectApp> {
   Future<void> _initShell() async {
     try {
       await _shell.init();
+      if (widget.startHidden) {
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        await _shell.hideToTray();
+        stderr.writeln('[hyperconnect] started hidden to tray');
+      }
     } catch (e) {
       stderr.writeln('[hyperconnect] desktop shell init failed: $e');
     }
@@ -147,7 +173,11 @@ class _HyperConnectAppState extends State<HyperConnectApp> {
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFFF6F7F9),
       ),
-      home: RuntimePage(runtime: widget.runtime, shell: _shell),
+      home: RuntimePage(
+        runtime: widget.runtime,
+        shell: _shell,
+        startHidden: widget.startHidden,
+      ),
     );
   }
 }
@@ -155,7 +185,13 @@ class _HyperConnectAppState extends State<HyperConnectApp> {
 class RuntimePage extends StatefulWidget {
   final AppRuntime runtime;
   final DesktopShell shell;
-  const RuntimePage({super.key, required this.runtime, required this.shell});
+  final bool startHidden;
+  const RuntimePage({
+    super.key,
+    required this.runtime,
+    required this.shell,
+    this.startHidden = false,
+  });
 
   @override
   State<RuntimePage> createState() => _RuntimePageState();
@@ -166,6 +202,8 @@ class _RuntimePageState extends State<RuntimePage> {
   StreamSubscription<Map<String, dynamic>>? _eventSub;
   Timer? _pollTimer;
   Timer? _retryTimer;
+  Timer? _activateTimer;
+  bool _checkingActivate = false;
   final List<String> _log = [];
 
   Map<String, dynamic>? _status;
@@ -185,6 +223,29 @@ class _RuntimePageState extends State<RuntimePage> {
   void initState() {
     super.initState();
     _connect();
+    _activateTimer = Timer.periodic(const Duration(milliseconds: 300), (_) {
+      _checkShowRequest();
+    });
+  }
+
+  Future<void> _checkShowRequest() async {
+    if (_checkingActivate) return;
+    _checkingActivate = true;
+    try {
+      final file = File(
+        '${widget.runtime.dataDir}${Platform.pathSeparator}show-window.request',
+      );
+      if (await file.exists()) {
+        await file.delete();
+        stderr.writeln(
+          '[hyperconnect] another instance requested showing the existing window',
+        );
+        await widget.shell.showWindow();
+      }
+    } catch (_) {
+    } finally {
+      _checkingActivate = false;
+    }
   }
 
   Future<void> _connect() async {
@@ -502,15 +563,25 @@ class _RuntimePageState extends State<RuntimePage> {
   }
 
   Future<void> _showSettingsDialog() async {
-    final autostart = AutostartService();
+    final autostart = AutostartService(dataDir: widget.runtime.dataDir);
+    final macDock = MacDockPreference(widget.runtime.dataDir);
     bool? autostartEnabled;
+    bool? startHiddenEnabled;
+    bool dockVisible = true;
     try {
       autostartEnabled = await autostart.isEnabled();
+      startHiddenEnabled = await autostart.isStartHidden();
+      if (Platform.isMacOS) dockVisible = await macDock.load();
     } catch (_) {
-      autostartEnabled = false;
+      autostartEnabled ??= false;
+      startHiddenEnabled ??= false;
     }
     var autostartBusy = false;
+    var startHiddenBusy = false;
+    var dockBusy = false;
     String? autostartError;
+    String? startHiddenError;
+    String? dockError;
     await showDialog<void>(
       context: context,
       builder: (ctx) {
@@ -574,6 +645,66 @@ class _RuntimePageState extends State<RuntimePage> {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             final supported = autostart.isSupported;
+            Widget switchRow({
+              required String title,
+              required String subtitle,
+              required bool? value,
+              required bool busy,
+              required String? error,
+              Future<void> Function(bool value)? onChanged,
+            }) {
+              return Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        if (error != null) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            error,
+                            style: TextStyle(fontSize: 11.5, color: cs.error),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (busy)
+                    const Padding(
+                      padding: EdgeInsets.all(12),
+                      child: SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    )
+                  else
+                    Switch(
+                      value: value == true,
+                      onChanged: value == null || onChanged == null
+                          ? null
+                          : onChanged,
+                    ),
+                ],
+              );
+            }
+
             Future<void> toggleAutostart(bool value) async {
               if (autostartBusy) return;
               final previous = autostartEnabled ?? false;
@@ -593,6 +724,52 @@ class _RuntimePageState extends State<RuntimePage> {
                 autostartError = '设置失败：$e';
               } finally {
                 autostartBusy = false;
+                if (ctx.mounted) setDialogState(() {});
+              }
+            }
+
+            Future<void> toggleStartHidden(bool value) async {
+              if (startHiddenBusy) return;
+              final previous = startHiddenEnabled ?? false;
+              setDialogState(() {
+                startHiddenBusy = true;
+                startHiddenError = null;
+              });
+              try {
+                await autostart.setStartHidden(value);
+                final actual = await autostart.isStartHidden();
+                startHiddenEnabled = actual;
+                if (mounted) {
+                  _toast(actual ? '自启动后将隐藏到托盘' : '自启动后将显示主窗口');
+                }
+              } catch (e) {
+                startHiddenEnabled = previous;
+                startHiddenError = '设置失败：$e';
+              } finally {
+                startHiddenBusy = false;
+                if (ctx.mounted) setDialogState(() {});
+              }
+            }
+
+            Future<void> toggleDock(bool value) async {
+              if (dockBusy) return;
+              final previous = dockVisible;
+              setDialogState(() {
+                dockBusy = true;
+                dockError = null;
+              });
+              try {
+                await macDock.setVisible(value);
+                final actual = await macDock.load();
+                dockVisible = actual;
+                if (mounted) {
+                  _toast(actual ? '已在 Dock 栏显示图标' : '已隐藏 Dock 图标，仅保留菜单栏托盘');
+                }
+              } catch (e) {
+                dockVisible = previous;
+                dockError = '设置失败：$e';
+              } finally {
+                dockBusy = false;
                 if (ctx.mounted) setDialogState(() {});
               }
             }
@@ -623,64 +800,45 @@ class _RuntimePageState extends State<RuntimePage> {
                         color: Colors.black.withValues(alpha: 0.06),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  '开机自启动',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  supported
-                                      ? '登录系统后自动启动 HyperConnect'
-                                      : '当前平台不支持开机自启动',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                ),
-                                if (autostartError != null) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    autostartError!,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: cs.error,
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          if (autostartBusy)
-                            const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            )
-                          else
-                            Switch(
-                              value: autostartEnabled == true,
-                              onChanged:
-                                  (!supported || autostartEnabled == null)
-                                  ? null
-                                  : toggleAutostart,
-                            ),
-                        ],
+                      switchRow(
+                        title: '开机自启动',
+                        subtitle: supported
+                            ? '登录系统后自动启动 HyperConnect'
+                            : '当前平台不支持开机自启动',
+                        value: autostartEnabled,
+                        busy: autostartBusy,
+                        error: autostartError,
+                        onChanged: (!supported || autostartEnabled == null)
+                            ? null
+                            : toggleAutostart,
                       ),
+                      const SizedBox(height: 8),
+                      switchRow(
+                        title: '自启动时隐藏到托盘',
+                        subtitle: '开机自启动后不显示主窗口，仅保留托盘图标',
+                        value: startHiddenEnabled,
+                        busy: startHiddenBusy,
+                        error: startHiddenError,
+                        onChanged: startHiddenEnabled == null
+                            ? null
+                            : toggleStartHidden,
+                      ),
+                      if (Platform.isMacOS) ...[
+                        const SizedBox(height: 8),
+                        Divider(
+                          height: 1,
+                          color: Colors.black.withValues(alpha: 0.06),
+                        ),
+                        const SizedBox(height: 10),
+                        switchRow(
+                          title: '在 Dock 栏显示图标',
+                          subtitle: '关闭后不常驻 Dock，仅在菜单栏显示托盘图标',
+                          value: dockVisible,
+                          busy: dockBusy,
+                          error: dockError,
+                          onChanged: toggleDock,
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -897,6 +1055,7 @@ class _RuntimePageState extends State<RuntimePage> {
   void dispose() {
     _pollTimer?.cancel();
     _retryTimer?.cancel();
+    _activateTimer?.cancel();
     _eventSub?.cancel();
     _client?.close();
     _userId.dispose();

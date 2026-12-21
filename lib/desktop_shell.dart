@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:ui' show Size;
 
 import 'package:flutter/foundation.dart' show ValueNotifier;
+import 'package:flutter/services.dart' show MethodChannel;
 
 import 'package:path/path.dart' as p;
 import 'package:tray_manager/tray_manager.dart';
@@ -11,6 +12,10 @@ import 'package:window_manager/window_manager.dart' as wm;
 import 'src/core/private_store.dart';
 
 enum CloseChoice { tray, exit }
+
+const MethodChannel _macWindowChannel = MethodChannel(
+  'hyperconnect_flutter/macos',
+);
 
 /// Manages the desktop window close interception, close preference and the
 /// system tray icon/context menu.
@@ -99,7 +104,7 @@ class DesktopShell {
       final menu = Menu.create();
       if (menu != null) {
         _menu = menu;
-        _addMenuItem(menu, '显示主窗口', _showWindow);
+        _addMenuItem(menu, '显示主窗口', showWindow);
         _addMenuItem(menu, '隐藏到托盘', _hideWindow);
         menu.addSeparator();
         _addMenuItem(menu, '退出程序', _exitApp);
@@ -110,7 +115,7 @@ class DesktopShell {
       _trayListeners.add(
         tray.addListener((event) {
           if (event is TrayIconClickedEvent) {
-            _showWindow();
+            showWindow();
           }
         }),
       );
@@ -135,13 +140,18 @@ class DesktopShell {
     menu.addItem(item);
   }
 
-  Future<void> _showWindow() async {
+  Future<void> showWindow() async {
     final window = _window;
     if (window == null) return;
     if (window.isMinimized) window.restore();
     final wasMaximized = window.isMaximized;
     window.show();
     window.focus();
+    if (Platform.isMacOS) {
+      try {
+        await _macWindowChannel.invokeMethod('activate');
+      } catch (_) {}
+    }
     if (wasMaximized) {
       window.maximize();
       onWindowShown?.call();
@@ -163,6 +173,10 @@ class DesktopShell {
       _window!.focus();
       onWindowShown?.call();
     });
+  }
+
+  Future<void> hideToTray() async {
+    await _hideWindow();
   }
 
   Future<void> _hideWindow() async {

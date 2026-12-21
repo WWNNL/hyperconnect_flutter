@@ -2,9 +2,12 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'paths.dart';
+
 /// Manage launching HyperConnect automatically when the user logs in.
 class AutostartService {
   final String executablePath;
+  final String dataDir;
   final String? _homeOverride;
   final String? _configHomeOverride;
 
@@ -12,7 +15,9 @@ class AutostartService {
     String? executablePath,
     String? homeDir,
     String? configHome,
+    String? dataDir,
   }) : executablePath = executablePath ?? Platform.resolvedExecutable,
+       dataDir = dataDir ?? defaultDataDir(),
        _homeOverride = homeDir,
        _configHomeOverride = configHome;
 
@@ -37,6 +42,31 @@ class AutostartService {
   String get _macPlistPath =>
       p.join(_home, 'Library', 'LaunchAgents', '$_macLabel.plist');
 
+  String get _startHiddenPath => p.join(dataDir, 'autostart-hidden.txt');
+
+  Future<bool> isStartHidden() async {
+    try {
+      final file = File(_startHiddenPath);
+      if (!await file.exists()) return false;
+      return (await file.readAsString()).trim() == '1';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setStartHidden(bool hidden) async {
+    final file = File(_startHiddenPath);
+    if (hidden) {
+      await file.parent.create(recursive: true);
+      await file.writeAsString('1');
+    } else if (await file.exists()) {
+      await file.delete();
+    }
+    if (await isEnabled()) {
+      await setEnabled(true);
+    }
+  }
+
   static String _escapeDesktopExec(String value) {
     return value
         .replaceAll(r'\', r'\\')
@@ -54,20 +84,31 @@ class AutostartService {
         .replaceAll("'", '&apos;');
   }
 
-  String _linuxDesktopContents() {
+  String _linuxDesktopContents(bool startHidden) {
     final exec = _escapeDesktopExec(executablePath);
+    final execLine = startHidden
+        ? '/usr/bin/env HYPERCONNECT_START_HIDDEN=1 "$exec" --hidden'
+        : '"$exec"';
     return '[Desktop Entry]\n'
         'Type=Application\n'
         'Name=HyperConnect\n'
         'Comment=HyperConnect desktop client\n'
-        'Exec="$exec"\n'
+        'Exec=$execLine\n'
         'Icon=hyperconnect-flutter\n'
         'Terminal=false\n'
         'X-GNOME-Autostart-enabled=true\n';
   }
 
-  String _macPlistContents() {
+  String _macPlistContents(bool startHidden) {
     final exe = _xmlEscape(executablePath);
+    final hiddenArg = startHidden ? '    <string>--hidden</string>\n' : '';
+    final envBlock = startHidden
+        ? '  <key>EnvironmentVariables</key>\n'
+              '  <dict>\n'
+              '    <key>HYPERCONNECT_START_HIDDEN</key>\n'
+              '    <string>1</string>\n'
+              '  </dict>\n'
+        : '';
     return '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
         '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
@@ -78,7 +119,9 @@ class AutostartService {
         '  <key>ProgramArguments</key>\n'
         '  <array>\n'
         '    <string>$exe</string>\n'
+        '$hiddenArg'
         '  </array>\n'
+        '$envBlock'
         '  <key>RunAtLoad</key>\n'
         '  <true/>\n'
         '  <key>KeepAlive</key>\n'
@@ -126,11 +169,12 @@ class AutostartService {
     if (!isSupported) {
       throw UnsupportedError('autostart is not supported on this platform');
     }
+    final startHidden = await isStartHidden();
     if (Platform.isLinux) {
       final file = File(_linuxDesktopPath);
       if (enabled) {
         await file.parent.create(recursive: true);
-        await file.writeAsString(_linuxDesktopContents());
+        await file.writeAsString(_linuxDesktopContents(startHidden));
       } else if (await file.exists()) {
         await file.delete();
       }
@@ -140,13 +184,16 @@ class AutostartService {
       final file = File(_macPlistPath);
       if (enabled) {
         await file.parent.create(recursive: true);
-        await file.writeAsString(_macPlistContents());
+        await file.writeAsString(_macPlistContents(startHidden));
       } else if (await file.exists()) {
         await file.delete();
       }
       return;
     }
     if (Platform.isWindows) {
+      final launchCommand = startHidden
+          ? '"$executablePath" --hidden'
+          : '"$executablePath"';
       final result = enabled
           ? await Process.run('reg', [
               'add',
@@ -156,7 +203,7 @@ class AutostartService {
               '/t',
               'REG_SZ',
               '/d',
-              '"$executablePath"',
+              launchCommand,
               '/f',
             ])
           : await Process.run('reg', [
