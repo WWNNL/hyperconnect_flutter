@@ -39,7 +39,7 @@ ClipboardBackend _linuxClipboardBackend() {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  final startHidden =
+  var startHidden =
       args.contains('--hidden') ||
       Platform.environment['HYPERCONNECT_START_HIDDEN'] == '1';
   final runtime = AppRuntime(
@@ -77,6 +77,11 @@ Future<void> main(List<String> args) async {
     if (await requestFile.exists()) await requestFile.delete();
   } catch (_) {}
   if (Platform.isMacOS) {
+    final autostart = AutostartService(dataDir: runtime.dataDir);
+    await autostart.migrateLegacyMacAutostart();
+    if (!startHidden && Platform.environment['HYPERCONNECT_AUTOSTART'] == '1') {
+      startHidden = await autostart.isStartHidden();
+    }
     final dock = MacDockPreference(runtime.dataDir);
     await dock.apply(await dock.load());
   }

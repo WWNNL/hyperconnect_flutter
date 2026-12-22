@@ -15,7 +15,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>HyperConnect</string>
 	<key>CFBundleName</key>
-	<string>$(PRODUCT_NAME)</string>
+	<string>HyperConnect</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

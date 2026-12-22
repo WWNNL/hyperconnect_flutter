@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart'
+    show MethodChannel, MissingPluginException, PlatformException;
 import 'package:path/path.dart' as p;
 
 import 'paths.dart';
@@ -25,6 +27,11 @@ class AutostartService {
       r'HKCU\Software\Microsoft\Windows\CurrentVersion\Run';
   static const String _windowsValueName = 'HyperConnect';
   static const String _macLabel = 'com.hyperconnect.flutter.autostart';
+  static const String _macBundleIdentifier =
+      'com.hyperconnect.flutter.hyperconnectFlutter';
+  static const MethodChannel _macChannel = MethodChannel(
+    'hyperconnect_flutter/macos',
+  );
 
   String get _home => _homeOverride ?? Platform.environment['HOME'] ?? '';
 
@@ -116,6 +123,12 @@ class AutostartService {
         '<dict>\n'
         '  <key>Label</key>\n'
         '  <string>$_macLabel</string>\n'
+        // Associate the legacy LaunchAgent with the app bundle so the System
+        // Settings Login Items UI shows the app's name and icon.
+        '  <key>AssociatedBundleIdentifiers</key>\n'
+        '  <array>\n'
+        '    <string>$_macBundleIdentifier</string>\n'
+        '  </array>\n'
         '  <key>ProgramArguments</key>\n'
         '  <array>\n'
         '    <string>$exe</string>\n'
@@ -134,6 +147,48 @@ class AutostartService {
         '</plist>\n';
   }
 
+  Future<bool?> _macServiceIsEnabled() async {
+    try {
+      return await _macChannel.invokeMethod<bool>('getAutostartEnabled');
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      if (e.code == 'unimplemented') return null;
+      rethrow;
+    }
+  }
+
+  Future<bool?> _macServiceSetEnabled(bool enabled) async {
+    try {
+      return await _macChannel.invokeMethod<bool>('setAutostart', {
+        'enabled': enabled,
+      });
+    } on MissingPluginException {
+      return null;
+    } on PlatformException catch (e) {
+      if (e.code == 'unimplemented') return null;
+      rethrow;
+    }
+  }
+
+  /// Converts a legacy LaunchAgent installed by older versions into the
+  /// bundled SMAppService agent so the Login Items UI shows the app's own
+  /// name and icon.
+  Future<void> migrateLegacyMacAutostart() async {
+    if (!Platform.isMacOS) return;
+    try {
+      if (!await File(_macPlistPath).exists()) return;
+      final result = await _macServiceSetEnabled(true);
+      if (result == null) return;
+      if (result) {
+        final file = File(_macPlistPath);
+        if (await file.exists()) await file.delete();
+      }
+    } catch (e) {
+      stderr.writeln('[hyperconnect] migrate legacy autostart failed: $e');
+    }
+  }
+
   Future<bool> isEnabled() async {
     if (!isSupported) return false;
     try {
@@ -148,7 +203,13 @@ class AutostartService {
         ).hasMatch(contents);
       }
       if (Platform.isMacOS) {
-        return File(_macPlistPath).exists();
+        final serviceEnabled = await _macServiceIsEnabled();
+        if (serviceEnabled != null) {
+          if (serviceEnabled) return true;
+          // Legacy LaunchAgent from an older version (macOS 13+).
+          return await File(_macPlistPath).exists();
+        }
+        return await File(_macPlistPath).exists();
       }
       if (Platform.isWindows) {
         final result = await Process.run('reg', [
@@ -181,6 +242,13 @@ class AutostartService {
       return;
     }
     if (Platform.isMacOS) {
+      final serviceResult = await _macServiceSetEnabled(enabled);
+      if (serviceResult != null) {
+        final file = File(_macPlistPath);
+        if (await file.exists()) await file.delete();
+        return;
+      }
+      // macOS 12 fallback: write a legacy LaunchAgent plist.
       final file = File(_macPlistPath);
       if (enabled) {
         await file.parent.create(recursive: true);

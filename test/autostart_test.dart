@@ -1,10 +1,18 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hyperconnect_flutter/src/core/autostart.dart';
 import 'package:hyperconnect_flutter/src/core/macos_dock.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // Simulate the macOS 12 fallback path where SMAppService is unavailable.
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+        const MethodChannel('hyperconnect_flutter/macos'),
+        (call) async => null,
+      );
   test('linux autostart creates and removes XDG desktop entry', () async {
     final dir = await Directory.systemTemp.createTemp('hc-autostart-');
     try {
@@ -57,6 +65,34 @@ void main() {
       await dir.delete(recursive: true);
     }
   }, skip: !Platform.isLinux);
+
+  test('mac autostart associates LaunchAgent with the app bundle', () async {
+    final dir = await Directory.systemTemp.createTemp('hc-autostart-mac-');
+    try {
+      final service = AutostartService(
+        executablePath: '/Applications/HyperConnect.app/Contents/MacOS/hyperconnect_flutter',
+        homeDir: dir.path,
+        dataDir: dir.path,
+      );
+      await service.setEnabled(true);
+      final file = File(
+        '${dir.path}/Library/LaunchAgents/com.hyperconnect.flutter.autostart.plist',
+      );
+      expect(await file.exists(), isTrue);
+      final contents = await file.readAsString();
+      expect(contents, contains('<key>AssociatedBundleIdentifiers</key>'));
+      expect(
+        contents,
+        contains(
+          '<string>com.hyperconnect.flutter.hyperconnectFlutter</string>',
+        ),
+      );
+      await service.setEnabled(false);
+      expect(await file.exists(), isFalse);
+    } finally {
+      await dir.delete(recursive: true);
+    }
+  }, skip: !Platform.isMacOS);
 
   test('mac dock preference persists visibility', () async {
     final dir = await Directory.systemTemp.createTemp('hc-dock-');
