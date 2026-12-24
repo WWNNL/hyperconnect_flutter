@@ -22,9 +22,25 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   std::vector<std::string> command_line_arguments =
       GetCommandLineArguments();
 
+  bool start_hidden = false;
+  for (const auto& argument : command_line_arguments) {
+    if (argument == "--hidden") {
+      start_hidden = true;
+      break;
+    }
+  }
+  if (!start_hidden) {
+    wchar_t hidden_env[2] = {};
+    if (::GetEnvironmentVariableW(L"HYPERCONNECT_START_HIDDEN", hidden_env,
+                                  ARRAYSIZE(hidden_env)) == 1 &&
+        hidden_env[0] == L'1') {
+      start_hidden = true;
+    }
+  }
+
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
-  FlutterWindow window(project);
+  FlutterWindow window(project, start_hidden);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(520, 720);
   if (!window.Create(L"hyperconnect_flutter", origin, size)) {
