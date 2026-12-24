@@ -9,6 +9,8 @@ on:
 jobs:
   linux:
     runs-on: ubuntu-latest
+    env:
+      DISPLAY_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -26,6 +28,7 @@ jobs:
         run: |
           set -euo pipefail
           docker run --rm \
+            -e DISPLAY_VERSION \
             -v "$GITHUB_WORKSPACE:/workspace" \
             -w /workspace \
             fedora:latest \
@@ -41,6 +44,8 @@ jobs:
 
   windows:
     runs-on: windows-latest
+    env:
+      DISPLAY_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2
@@ -64,6 +69,8 @@ jobs:
 
   macos:
     runs-on: macos-latest
+    env:
+      DISPLAY_VERSION: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
     steps:
       - uses: actions/checkout@v7
       - uses: subosito/flutter-action@v2

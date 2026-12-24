@@ -1,7 +1,7 @@
 name: hyperconnect_flutter
 description: "Flutter/Dart implementation of Xiaomi HyperConnect Linux core features."
 publish_to: 'none'
-version: 0.1.2+7
+version: 0.1.2+8
 
 environment:
   sdk: ^3.14.3
@@ -31,3 +31,13 @@ flutter:
   uses-material-design: true
   assets:
     - assets/tray_icon.png
+    - assets/fonts/LICENSE-HarmonyOS-Sans.txt
+  fonts:
+    - family: HarmonyOS Sans SC
+      fonts:
+        - asset: assets/fonts/HarmonyOS_Sans_SC_Regular.ttf
+          weight: 400
+        - asset: assets/fonts/HarmonyOS_Sans_SC_Medium.ttf
+          weight: 500
+        - asset: assets/fonts/HarmonyOS_Sans_SC_Bold.ttf
+          weight: 700

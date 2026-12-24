@@ -47,6 +47,7 @@ def main() -> None:
         for p in args.input_dir.rglob("*")
         if p.is_file() and not p.name.startswith(".")
     ]
+    display_version = args.display_version or args.version
 
     def pick(suffix: str, label: str) -> pathlib.Path:
         matches = [p for p in files if p.name.endswith(suffix)]
@@ -54,15 +55,15 @@ def main() -> None:
             names = ", ".join(sorted(p.name for p in matches)) or "none"
             fail(f"expected exactly one {label} matching *{suffix}, found: {names}")
         path = matches[0]
-        if f"-{args.version}-" not in path.name and f"_{args.version}_" not in path.name:
+        if f"-{display_version}-" not in path.name:
             fail(
-                f"{label} filename does not contain version {args.version}: {path.name}"
+                f"{label} filename does not contain version {display_version}: {path.name}"
             )
         return path
 
     linux_portable = pick("-linux-x64-portable.tar.gz", "Linux portable archive")
-    linux_deb = pick("_amd64.deb", "Linux deb package")
-    linux_rpm = pick(".x86_64.rpm", "Linux rpm package")
+    linux_deb = pick("-linux-amd64.deb", "Linux deb package")
+    linux_rpm = pick("-linux-x86_64.rpm", "Linux rpm package")
     windows_portable = pick("-windows-x64-portable.zip", "Windows portable archive")
     windows_setup = pick("-windows-x64-setup.exe", "Windows installer")
     macos_portable = pick("-macos-portable.zip", "macOS portable archive")
@@ -94,7 +95,7 @@ def main() -> None:
 
     manifest = {
         "schema": 1,
-        "version": args.display_version or args.version,
+        "version": display_version,
         "tag": args.tag,
         "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
@@ -136,7 +137,7 @@ def main() -> None:
     )
 
     print(
-        f"version={args.display_version or args.version} package_version={args.version} tag={args.tag}"
+        f"version={display_version} package_version={args.version} tag={args.tag}"
     )
     for path in sorted(args.output_dir.iterdir()):
         if path.is_file():

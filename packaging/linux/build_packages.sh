@@ -2,8 +2,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-VERSION="${VERSION:-$(awk '/^version:/ {gsub(/\r/,"",$2); split($2,a,"+"); print a[1]; exit}' "$ROOT/pubspec.yaml")}"
-VERSION="${VERSION:-0.1.0}"
+BASE_VERSION="${VERSION:-$(awk '/^version:/ {gsub(/\r/,"",$2); split($2,a,"+"); print a[1]; exit}' "$ROOT/pubspec.yaml")}"
+BASE_VERSION="${BASE_VERSION:-0.1.0}"
+PACKAGE_VERSION="${DISPLAY_VERSION:-$BASE_VERSION}"
+PACKAGE_VERSION="${PACKAGE_VERSION#v}"
 BUNDLE="$ROOT/build/linux/x64/release/bundle"
 DIST="$ROOT/dist/linux"
 ICON="$ROOT/packaging/common/app_icon.png"
@@ -19,7 +21,7 @@ mkdir -p "$DIST/portable" "$DIST/installer"
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 
-PORTABLE_NAME="hyperconnect_flutter-${VERSION}-linux-x64"
+PORTABLE_NAME="hyperconnect_flutter-${PACKAGE_VERSION}-linux-x64"
 
 # ---------- Portable tar.gz ----------
 mkdir -p "$TMP/portable/$PORTABLE_NAME"
@@ -42,7 +44,7 @@ if command -v dpkg-deb >/dev/null 2>&1; then
   SIZE_KB="$(du -sk "$APP_DIR" | awk '{print $1}')"
   cat > "$DEB_ROOT/DEBIAN/control" <<CONTROL
 Package: hyperconnect-flutter
-Version: ${VERSION}
+Version: ${PACKAGE_VERSION}
 Section: utils
 Priority: optional
 Architecture: amd64
@@ -54,13 +56,14 @@ Description: Xiaomi HyperConnect desktop client (Flutter implementation)
  clipboard sync for Xiaomi HyperConnect devices.
 CONTROL
   chmod 0644 "$DEB_ROOT/DEBIAN/control"
-  dpkg-deb --build --root-owner-group "$DEB_ROOT" "$DIST/installer/hyperconnect_flutter_${VERSION}_amd64.deb" >/dev/null
-  echo "Built deb: $DIST/installer/hyperconnect_flutter_${VERSION}_amd64.deb"
+  DEB_NAME="hyperconnect_flutter-${PACKAGE_VERSION}-linux-amd64.deb"
+  dpkg-deb --build --root-owner-group "$DEB_ROOT" "$DIST/installer/$DEB_NAME" >/dev/null
+  echo "Built deb: $DIST/installer/$DEB_NAME"
 else
   echo "dpkg-deb not found; skipping .deb" >&2
 fi
 
 # ---------- .rpm installer ----------
-bash "$ROOT/packaging/linux/build_rpm.sh"
+DISPLAY_VERSION="$PACKAGE_VERSION" bash "$ROOT/packaging/linux/build_rpm.sh"
 
 ls -lh "$DIST/portable" "$DIST/installer"

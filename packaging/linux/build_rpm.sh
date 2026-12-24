@@ -2,8 +2,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-VERSION="${VERSION:-$(awk '/^version:/ {gsub(/\r/,"",$2); split($2,a,"+"); print a[1]; exit}' "$ROOT/pubspec.yaml")}"
-VERSION="${VERSION:-0.1.1}"
+BASE_VERSION="${VERSION:-$(awk '/^version:/ {gsub(/\r/,"",$2); split($2,a,"+"); print a[1]; exit}' "$ROOT/pubspec.yaml")}"
+BASE_VERSION="${BASE_VERSION:-0.1.0}"
+PACKAGE_VERSION="${DISPLAY_VERSION:-$BASE_VERSION}"
+PACKAGE_VERSION="${PACKAGE_VERSION#v}"
 BUNDLE="$ROOT/build/linux/x64/release/bundle"
 DIST="$ROOT/dist/linux"
 ICON="$ROOT/packaging/common/app_icon.png"
@@ -35,7 +37,7 @@ cat > "$RPM_TOP/SPECS/hyperconnect-flutter.spec" <<SPEC
 %global _build_id_links none
 
 Name:           hyperconnect-flutter
-Version:        ${VERSION}
+Version:        ${PACKAGE_VERSION}
 Release:        1
 Summary:        Xiaomi HyperConnect desktop client (Flutter implementation)
 License:        Proprietary
@@ -69,5 +71,6 @@ SPEC
 rpmbuild --version
 rpmbuild -bb --define "_topdir $RPM_TOP" "$RPM_TOP/SPECS/hyperconnect-flutter.spec" >/dev/null
 RPM_FILE="$(find "$RPM_TOP/RPMS" -name 'hyperconnect-flutter-*.rpm' | head -1)"
-cp "$RPM_FILE" "$DIST/installer/hyperconnect_flutter-${VERSION}-1.x86_64.rpm"
-echo "Built rpm: $DIST/installer/hyperconnect_flutter-${VERSION}-1.x86_64.rpm"
+RPM_NAME="hyperconnect_flutter-${PACKAGE_VERSION}-linux-x86_64.rpm"
+cp "$RPM_FILE" "$DIST/installer/$RPM_NAME"
+echo "Built rpm: $DIST/installer/$RPM_NAME"

@@ -177,6 +177,7 @@ class _HyperConnectAppState extends State<HyperConnectApp> {
         colorSchemeSeed: const Color(0xFF2F6BFF),
         useMaterial3: true,
         scaffoldBackgroundColor: const Color(0xFFF6F7F9),
+        fontFamily: 'HarmonyOS Sans SC',
       ),
       home: RuntimePage(
         runtime: widget.runtime,

@@ -7,6 +7,7 @@ Rust 守护进程 `mi-continuity-linux` 的部分核心能力，协议常量、�
 > **许可说明**：参考仓库采用 `All Rights Reserved + PolyForm Strict 1.0.0`，禁止未经授权的修改/衍生/分发。
 > 本项目是独立编写的 Dart 实现，仅用于个人学习、研究与本地实验；对外分发、商用或二次发布前请自行联系原作者取得授权。
 > “小米 / HyperOS / HyperConnect” 等商标与官方客户端知识产权归小米公司所有，本项目与小米无官方关联。
+> 界面使用 HarmonyOS Sans SC 字体（© Huawei Device Co., Ltd.，HarmonyOS Sans Fonts License Agreement，许可文本见 `assets/fonts/LICENSE-HarmonyOS-Sans.txt`）。
 
 ## 已实现功能
 
@@ -139,14 +140,15 @@ git push origin v0.2.0
 ```
 
 - 标签必须与 `pubspec.yaml` 的版本前缀一致（`v0.2.0` / `0.2.0` ↔ `0.2.0+1`，也可带额外增量后缀如 `0.2.0.01`），否则 Release 任务会失败；
+- 标签构建时产物文件名中的 `<版本>` 使用 tag 的完整版本号（如 `0.1.2.11`，去掉前缀 `v`）；本地无 tag 构建时回退为 `pubspec.yaml` 的基础版本（如 `0.1.2`），也可用环境变量 `DISPLAY_VERSION` 覆盖；
 - 清单地址：`https://github.com/WWNNL/hyperconnect_flutter/releases/latest/download/update.json`；
 - 每个平台产物包含文件名、下载 URL、大小和 SHA-256，可用于后续应用内更新检测。
 
 | 平台 | 便携版 | 安装版 |
 |---|---|---|
-| Linux x64 | `hyperconnect_flutter-<版本>-linux-x64-portable.tar.gz`（解压即用） | `.deb`（Debian/Ubuntu）与 `.rpm`（Fedora/Bazzite） |
-| Windows x64 | `hyperconnect_flutter-<版本>-windows-x64-portable.zip`（解压运行 exe） | Inno Setup 安装程序 `...-windows-x64-setup.exe` |
-| macOS | `hyperconnect_flutter-<版本>-macos-portable.zip`（`.app`） | `.dmg`（拖入 Applications）与 `.pkg`（安装到 /Applications） |
+| Linux x64 | `hyperconnect_flutter-<版本>-linux-x64-portable.tar.gz`（解压即用） | `hyperconnect_flutter-<版本>-linux-amd64.deb`（Debian/Ubuntu）与 `hyperconnect_flutter-<版本>-linux-x86_64.rpm`（Fedora/Bazzite） |
+| Windows x64 | `hyperconnect_flutter-<版本>-windows-x64-portable.zip`（解压运行 exe） | Inno Setup 安装程序 `hyperconnect_flutter-<版本>-windows-x64-setup.exe` |
+| macOS | `hyperconnect_flutter-<版本>-macos-portable.zip`（`.app`） | `hyperconnect_flutter-<版本>-macos-installer.dmg`（拖入 Applications）与 `.pkg`（安装到 /Applications） |
 
 本地构建 Linux 安装包（需要 dpkg-deb 与 rpmbuild）：
 ```bash
