@@ -15,7 +15,7 @@ const int clipboardPeerMaxImageBytes = 32 * 1024 * 1024;
 const int clipboardPeerMaxFiles = 32;
 const int clipboardPeerMaxFileBytes = 1024 * 1024 * 1024;
 const int clipboardPeerMaxFileTotalBytes = 1024 * 1024 * 1024;
-const int clipboardPeerFileChunkBytes = 256 * 1024;
+const int clipboardPeerFileChunkBytes = 1024 * 1024;
 
 /// LAN clipboard relay between HyperConnect Flutter instances on the same
 /// Xiaomi account. Text is encrypted with a key derived from the shared
@@ -50,24 +50,64 @@ class _PeerFileOffer {
 
 class _FrameReader {
   final StreamIterator<List<int>> _iterator;
-  final List<int> _buffer = [];
+  Uint8List _buffer = Uint8List(0);
+  int _start = 0;
+  int _end = 0;
 
   _FrameReader(Stream<List<int>> stream) : _iterator = StreamIterator(stream);
 
+  int get _available => _end - _start;
+
+  void _append(List<int> chunk) {
+    if (chunk.isEmpty) return;
+    final needed = _available + chunk.length;
+    if (_end + chunk.length > _buffer.length) {
+      if (needed <= _buffer.length && _start > 0) {
+        _buffer.setRange(0, _available, _buffer, _start);
+        _start = 0;
+        _end = _available;
+      } else {
+        var capacity = _buffer.isEmpty ? 64 * 1024 : _buffer.length * 2;
+        while (capacity < needed) {
+          capacity *= 2;
+        }
+        final next = Uint8List(capacity);
+        next.setRange(0, _available, _buffer, _start);
+        _buffer = next;
+        _start = 0;
+        _end = _available;
+      }
+    }
+    _buffer.setRange(_end, _end + chunk.length, chunk);
+    _end += chunk.length;
+  }
+
   Future<Uint8List?> readFrame(Duration timeout) async {
     while (true) {
-      if (_buffer.length >= 4) {
+      if (_available >= 4) {
         final len =
-            (_buffer[0] << 24) |
-            (_buffer[1] << 16) |
-            (_buffer[2] << 8) |
-            _buffer[3];
+            (_buffer[_start] << 24) |
+            (_buffer[_start + 1] << 16) |
+            (_buffer[_start + 2] << 8) |
+            _buffer[_start + 3];
         if (len < 28 || len > clipboardPeerMaxImageBytes + 1024 * 1024) {
           return null;
         }
-        if (_buffer.length >= 4 + len) {
-          final frame = Uint8List.fromList(_buffer.sublist(4, 4 + len));
-          _buffer.removeRange(0, 4 + len);
+        if (_available >= 4 + len) {
+          final frame = Uint8List.fromList(
+            Uint8List.sublistView(_buffer, _start + 4, _start + 4 + len),
+          );
+          _start += 4 + len;
+          if (_start == _end) {
+            _start = 0;
+            _end = 0;
+            if (_buffer.length > 256 * 1024) _buffer = Uint8List(0);
+          } else if (_start > _buffer.length ~/ 2) {
+            final remaining = _available;
+            _buffer.setRange(0, remaining, _buffer, _start);
+            _start = 0;
+            _end = remaining;
+          }
           return frame;
         }
       }
@@ -78,7 +118,7 @@ class _FrameReader {
         return null;
       }
       if (!more) return null;
-      _buffer.addAll(_iterator.current);
+      _append(_iterator.current);
     }
   }
 
@@ -554,6 +594,29 @@ class ClipboardPeerService {
     return null;
   }
 
+  Uint8List _sealBytes(List<int> plain) {
+    final iv = randomBytes(12);
+    final sealed = aesGcmEncrypt(_key, iv, plain);
+    final frame = Uint8List(4 + 12 + sealed.length);
+    frame.setAll(0, u32be(12 + sealed.length));
+    frame.setAll(4, iv);
+    frame.setAll(16, sealed);
+    return frame;
+  }
+
+  Uint8List? _openBytes(Uint8List frame) {
+    if (frame.length < 28) return null;
+    try {
+      return aesGcmDecrypt(
+        _key,
+        Uint8List.sublistView(frame, 0, 12),
+        Uint8List.sublistView(frame, 12),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Uint8List?> _readFrame(Stream<List<int>> stream) async {
     final buffer = <int>[];
     try {
@@ -846,6 +909,9 @@ class ClipboardPeerService {
         port,
         timeout: const Duration(seconds: 5),
       );
+      try {
+        socket.setOption(SocketOption.tcpNoDelay, true);
+      } catch (_) {}
       reader = _FrameReader(socket);
       socket.add(
         _sealJson({'hc': 1, 't': 'getFile', 'msg': msgId, 'index': index}),
@@ -862,17 +928,12 @@ class ClipboardPeerService {
       await file.parent.create(recursive: true);
       out = file.openWrite();
       var offset = 0;
-      while (true) {
+      while (offset < expectedSize) {
         final frameRaw = await reader.readFrame(const Duration(seconds: 30));
-        final frame = frameRaw == null ? null : _openJson(frameRaw);
-        if (frame == null) return false;
-        if (frame['done'] == true) break;
-        final data = frame['data'];
-        if (data is! String) return false;
-        final chunk = base64.decode(data);
-        if (chunk.isEmpty || offset + chunk.length > expectedSize) {
-          return false;
-        }
+        if (frameRaw == null) return false;
+        final chunk = _openBytes(frameRaw);
+        if (chunk == null || chunk.isEmpty) return false;
+        if (offset + chunk.length > expectedSize) return false;
         out.add(chunk);
         offset += chunk.length;
       }
@@ -942,6 +1003,9 @@ class ClipboardPeerService {
 
   Future<void> _handleTcpClient(Socket socket) async {
     try {
+      try {
+        socket.setOption(SocketOption.tcpNoDelay, true);
+      } catch (_) {}
       final frame = await _readFrame(socket);
       if (frame == null) return;
       final req = _openJson(frame);
@@ -1028,17 +1092,11 @@ class ClipboardPeerService {
             ? clipboardPeerFileChunkBytes
             : remaining;
         final chunk = await raf.read(want);
-        if (chunk.isEmpty) {
-          socket.add(_sealJson({'ok': false, 'error': 'file changed'}));
-          await socket.flush();
-          return;
-        }
-        socket.add(_sealJson({'data': base64.encode(chunk), 'offset': offset}));
-        await socket.flush();
+        if (chunk.isEmpty) return;
+        socket.add(_sealBytes(chunk));
         offset += chunk.length;
+        await socket.flush();
       }
-      socket.add(_sealJson({'done': true, 'size': offset}));
-      await socket.flush();
     } catch (_) {
     } finally {
       try {

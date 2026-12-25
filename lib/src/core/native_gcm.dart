@@ -148,6 +148,7 @@ class NativeGcm {
         'libcrypto-3-x64.dll',
         'libcrypto-3.dll',
         'libcrypto-1_1-x64.dll',
+        'libcrypto.dll',
       ] else if (Platform.isMacOS) ...[
         '/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib',
         '/usr/local/opt/openssl@3/lib/libcrypto.3.dylib',

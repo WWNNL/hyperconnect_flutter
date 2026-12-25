@@ -16,7 +16,7 @@ Rust 守护进程 `mi-continuity-linux` 的部分核心能力，协议常量、�
 | 账号与设备证书 | 小米账号 `passToken → miconnect serviceToken` 登录、**扫码登录**（`longPolling/loginUrl` 获取二维码 → 长轮询扫码确认 → `passToken`/`ssecurity`/`location` → STS `clientSign` 换取 `serviceToken` → 自动申请证书）、加密 API 请求（AES-256-GCM + SHA-256 签名）、P-256 设备密钥/CSR 生成、`lv2-cert.pem` / `device-cert.pem` 证书申请、**刷新证书**（优先用已保存的 `pass-token.txt` 重新登录；无 passToken 的扫码缓存会话则复用缓存 `serviceToken/ssecurity` 重新签发证书）、会话缓存与原子持久化（0600） |
 | 局域网设备发现 | 手写 DNS/mDNS 编解码（压缩指针、PTR/SRV/TXT/A、单题 QDCOUNT=1、QU 0x8001 单播探测）、`_lyra-mdns._udp` AppData 解析、多网卡过滤（loopback / 169.254/16 / 198.18/15 / TUN）、20s TTL、`last-endpoints.json` 缓存与回退 |
 | 小米互传 | `miLyraShareTransfer` 完整链路：Lyra 握手后的 file channel 协商、Express/SDK TLV 帧、manifest/accept/stream offer/stream begin/result/completion、KCP 事件通道（conv 0x12345678）、独立 TCP 数据通道（AES-128-GCM 记录 + TLV footer）、流式落盘（临时文件 + 缓冲写入 + hardlink 原子发布 + 重名处理）、PC→手机发送与**手机→PC 文件/视频自动接收**（保存到接收目录，支持 MP4/MOV/MKV/WebM/AVI 等常见视频格式）、双向进度/取消/拒绝状态机；**OpenSSL libcrypto 原生 AES-GCM（FFI，Windows/macOS 自动探测，缺失时回退表驱动纯 Dart AES-GCM）+ 128KB 分片**（替代 pointycastle 约 1MB/s 的慢速 GCM；Linux 实测数 GB/s） |
-| 跨设备剪贴板 | `message_center` 文本公告编解码（≤3072 字节文本、序列号 1..127 轮转）、350ms 轮询、摘要去重、回环抑制；电脑→手机仅同步文本，手机→电脑仅内联文本；**KDE Wayland 通过 Klipper D-Bus (`org.kde.klipper.klipper`) 读写剪贴板**，避免后台 GTK/XWayland 读到旧内容或无法写入；**PC↔PC 剪贴板同步**：同一小米账号下的多个桌面实例通过 LAN（UDP 45654 广播/组播 + 随机端口 TCP）直接互传文本与图片（PNG/JPG/GIF/SVG/WebP/BMP，≤32MiB），AES-256-GCM 密钥由账号 `lv2-cert.pem` 派生；支持从文件管理器复制图片文件（Windows CF_HDROP、macOS file URL、Linux text/uri-list）按原始格式同步，接收端写入系统剪贴板；设置中可开启「PC↔PC 文件剪贴板同步」（默认关闭），复制普通文件后经加密 TCP 传至其他 PC 并缓存到数据目录 `clipboard-files/`，在文件管理器直接粘贴（Windows CF_HDROP / macOS file URL / Linux text/uri-list，单次最多 32 个文件、总计 1GiB） |
+| 跨设备剪贴板 | `message_center` 文本公告编解码（≤3072 字节文本、序列号 1..127 轮转）、350ms 轮询、摘要去重、回环抑制；电脑→手机仅同步文本，手机→电脑仅内联文本；**KDE Wayland 通过 Klipper D-Bus (`org.kde.klipper.klipper`) 读写剪贴板**，避免后台 GTK/XWayland 读到旧内容或无法写入；**PC↔PC 剪贴板同步**：同一小米账号下的多个桌面实例通过 LAN（UDP 45654 广播/组播 + 随机端口 TCP）直接互传文本与图片（PNG/JPG/GIF/SVG/WebP/BMP，≤32MiB），AES-256-GCM 密钥由账号 `lv2-cert.pem` 派生；支持从文件管理器复制图片文件（Windows CF_HDROP、macOS file URL、Linux text/uri-list）按原始格式同步，接收端写入系统剪贴板；设置中可开启「PC间文件剪贴板同步」（默认关闭），复制普通文件后经加密 TCP 传至其他 PC 并缓存到数据目录 `clipboard-files/`，在文件管理器直接粘贴（Windows CF_HDROP / macOS file URL / Linux text/uri-list，单次最多 32 个文件、总计 1GiB） |
 | 自定义设备名称 | 界面「设备名称」或 RPC `settings.set {key:"deviceName"}` 修改并持久化到数据目录 `device-name.txt`（0600）；修改后重启会话并重新广播，使手机/其他 PC 立即看到新名称；未设置时回退 `HYPERCONNECT_DEVICE_NAME` / 主机名 |
 | 接收进度条 | 手机→PC 文件/视频接收过程通过 `transfer.progress` / `transfer.getStatus` 暴露进度、当前字节、总字节、文件名与保存目录，界面显示独立接收进度卡，完成后提示保存路径 |
 | 断连检测与状态细分 | Lyra 20s 认证超时、4s KCP ping、10s 无活动/6s 未确认断连、mDNS 20s TTL、会话 2s→20s 指数退避、设备列表按 id 去重排序、`connectionState` / `statusLabel` / capabilities |
@@ -195,7 +195,7 @@ Windows 适配内容：
 所有运行本应用的 PC 只要登录**同一个小米账号**即可自动同步剪贴板文本（无需额外配置）：
 
 - 任一 PC 复制文本 → 本机手机链路发送给手机 + LAN 广播给其他 PC；
-- 复制普通文件：在设置中开启「PC↔PC 文件剪贴板同步」（默认关闭）后，A 电脑 Ctrl+C 复制文件，同样开启该选项的 B 电脑在文件管理器中 Ctrl+V 即可粘贴；文件通过加密 TCP 传输并缓存在 B 数据目录的 `clipboard-files/` 下，图片文件在开启文件同步时按文件同步，关闭时仍按图片剪贴板同步；
+- 复制普通文件：在设置中开启「PC间文件剪贴板同步」（默认关闭）后，A 电脑 Ctrl+C 复制文件，同样开启该选项的 B 电脑在文件管理器中 Ctrl+V 即可粘贴；文件通过加密 TCP 传输并缓存在 B 数据目录的 `clipboard-files/` 下，图片文件在开启文件同步时按文件同步，关闭时仍按图片剪贴板同步；
 - 手机复制文本 → 本机接收后写入手机同步并广播给其他 PC；
 - 其他 PC 收到后只更新本机剪贴板，不再回环广播；
 - LAN 传输使用 UDP 45654（同时发送广播、239.255.77.88 组播，并定期发送 hello 发现彼此后改用单播兜底），载荷用 `lv2-cert.pem` 派生的 AES-256-GCM 密钥加密；如防火墙拦截需要放行 UDP 45654 及临时 TCP 端口；

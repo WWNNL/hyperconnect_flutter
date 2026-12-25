@@ -611,50 +611,59 @@ class _RuntimePageState extends State<RuntimePage> {
             valueListenable: widget.shell.preferenceNotifier,
             builder: (context, value, _) {
               final selected = value == choice;
-              return InkWell(
-                borderRadius: BorderRadius.circular(10),
-                onTap: () => widget.shell.setPreference(choice),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    vertical: 10,
-                    horizontal: 4,
-                  ),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        selected
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_unchecked,
-                        size: 20,
-                        color: selected ? cs.primary : cs.outline,
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: Material(
+                  color: selected
+                      ? cs.primary.withValues(alpha: 0.09)
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => widget.shell.setPreference(choice),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              title,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                              ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            selected
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_unchecked,
+                            size: 20,
+                            color: selected ? cs.primary : cs.outline,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  title,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: selected
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  subtitle,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
                             ),
-                            const SizedBox(height: 2),
-                            Text(
-                              subtitle,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
                 ),
               );
@@ -813,7 +822,7 @@ class _RuntimePageState extends State<RuntimePage> {
                 }
                 fileClipboardEnabled = value;
                 if (mounted) {
-                  _toast(value ? '已开启 PC↔PC 文件剪贴板同步' : '已关闭 PC↔PC 文件剪贴板同步');
+                  _toast(value ? '已开启 PC间文件剪贴板同步' : '已关闭 PC间文件剪贴板同步');
                 }
               } catch (e) {
                 fileClipboardEnabled = previous;
@@ -861,191 +870,353 @@ class _RuntimePageState extends State<RuntimePage> {
               }
             }
 
-            return AlertDialog(
-              title: const Text('设置'),
-              content: SizedBox(
-                width: 380,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '关闭窗口时',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      option(null, '每次询问', '关闭时选择退出程序或隐藏到托盘'),
-                      option(CloseChoice.tray, '隐藏到托盘', '关闭窗口后继续在后台运行'),
-                      option(CloseChoice.exit, '退出程序', '关闭窗口时直接退出'),
-                      const SizedBox(height: 8),
-                      Divider(
-                        height: 1,
-                        color: Colors.black.withValues(alpha: 0.06),
-                      ),
-                      const SizedBox(height: 10),
-                      switchRow(
-                        title: '开机自启动',
-                        subtitle: supported
-                            ? '登录系统后自动启动 HyperConnect'
-                            : '当前平台不支持开机自启动',
-                        value: autostartEnabled,
-                        busy: autostartBusy,
-                        error: autostartError,
-                        onChanged: (!supported || autostartEnabled == null)
-                            ? null
-                            : toggleAutostart,
-                      ),
-                      const SizedBox(height: 8),
-                      switchRow(
-                        title: '自启动时隐藏到托盘',
-                        subtitle: '开机自启动后不显示主窗口，仅保留托盘图标',
-                        value: startHiddenEnabled,
-                        busy: startHiddenBusy,
-                        error: startHiddenError,
-                        onChanged: startHiddenEnabled == null
-                            ? null
-                            : toggleStartHidden,
-                      ),
-                      if (Platform.isMacOS) ...[
-                        const SizedBox(height: 8),
-                        Divider(
-                          height: 1,
-                          color: Colors.black.withValues(alpha: 0.06),
-                        ),
-                        const SizedBox(height: 10),
-                        switchRow(
-                          title: '在 Dock 栏显示图标',
-                          subtitle: '关闭后不常驻 Dock，仅在菜单栏显示托盘图标',
-                          value: dockVisible,
-                          busy: dockBusy,
-                          error: dockError,
-                          onChanged: toggleDock,
+            Widget sectionCard({
+              required IconData icon,
+              required String title,
+              required List<Widget> children,
+            }) {
+              return Container(
+                width: double.infinity,
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: cs.outlineVariant.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(icon, size: 16, color: cs.primary),
+                        const SizedBox(width: 6),
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: cs.primary,
+                          ),
                         ),
                       ],
-                      const SizedBox(height: 8),
-                      Divider(
-                        height: 1,
-                        color: Colors.black.withValues(alpha: 0.06),
-                      ),
-                      const SizedBox(height: 10),
-                      switchRow(
-                        title: 'PC↔PC 文件剪贴板同步',
-                        subtitle: '复制文件后在另一台电脑的文件管理器中可直接粘贴（需两端开启）',
-                        value: fileClipboardEnabled,
-                        busy: fileClipboardBusy,
-                        error: fileClipboardError,
-                        onChanged: toggleFileClipboard,
-                      ),
-                      const SizedBox(height: 8),
-                      Divider(
-                        height: 1,
-                        color: Colors.black.withValues(alpha: 0.06),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                    ),
+                    const SizedBox(height: 8),
+                    ...children,
+                  ],
+                ),
+              );
+            }
+
+            Widget rowDivider() => Divider(
+              height: 18,
+              thickness: 1,
+              color: cs.outlineVariant.withValues(alpha: 0.35),
+            );
+
+            final hasUpdate = updateHasUpdate == true && updateLatest != null;
+            final maxContentHeight = MediaQuery.sizeOf(ctx).height * 0.72;
+            return AlertDialog(
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 24,
+              ),
+              titlePadding: const EdgeInsets.fromLTRB(20, 18, 20, 0),
+              contentPadding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+              actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+              title: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: cs.primaryContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      Icons.settings_outlined,
+                      size: 20,
+                      color: cs.onPrimaryContainer,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          '设置',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 1),
+                        Text(
+                          '窗口启动、剪贴板与版本更新',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              content: SizedBox(
+                width: 400,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: maxContentHeight),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        sectionCard(
+                          icon: Icons.desktop_windows,
+                          title: '窗口与启动',
+                          children: [
+                            const Text(
+                              '关闭窗口时',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            option(null, '每次询问', '关闭时选择退出程序或隐藏到托盘'),
+                            option(CloseChoice.tray, '隐藏到托盘', '关闭窗口后继续在后台运行'),
+                            option(CloseChoice.exit, '退出程序', '关闭窗口时直接退出'),
+                            rowDivider(),
+                            switchRow(
+                              title: '开机自启动',
+                              subtitle: supported
+                                  ? '登录系统后自动启动 HyperConnect'
+                                  : '当前平台不支持开机自启动',
+                              value: autostartEnabled,
+                              busy: autostartBusy,
+                              error: autostartError,
+                              onChanged:
+                                  (!supported || autostartEnabled == null)
+                                  ? null
+                                  : toggleAutostart,
+                            ),
+                            rowDivider(),
+                            switchRow(
+                              title: '自启动时隐藏到托盘',
+                              subtitle: '开机自启动后不显示主窗口，仅保留托盘图标',
+                              value: startHiddenEnabled,
+                              busy: startHiddenBusy,
+                              error: startHiddenError,
+                              onChanged: startHiddenEnabled == null
+                                  ? null
+                                  : toggleStartHidden,
+                            ),
+                            if (Platform.isMacOS) ...[
+                              rowDivider(),
+                              switchRow(
+                                title: '在 Dock 栏显示图标',
+                                subtitle: '关闭后不常驻 Dock，仅在菜单栏显示托盘图标',
+                                value: dockVisible,
+                                busy: dockBusy,
+                                error: dockError,
+                                onChanged: toggleDock,
+                              ),
+                            ],
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        sectionCard(
+                          icon: Icons.content_paste,
+                          title: '剪贴板',
+                          children: [
+                            switchRow(
+                              title: 'PC间文件剪贴板同步',
+                              subtitle: '复制文件后在另一台电脑的文件管理器中可直接粘贴（需两端开启）',
+                              value: fileClipboardEnabled,
+                              busy: fileClipboardBusy,
+                              error: fileClipboardError,
+                              onChanged: toggleFileClipboard,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        sectionCard(
+                          icon: Icons.system_update_alt,
+                          title: '版本更新',
+                          children: [
+                            Row(
                               children: [
-                                const Text(
-                                  'GitHub 检测更新',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        'GitHub 检测更新',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        currentVersion.isEmpty
+                                            ? '当前版本：未知'
+                                            : '当前版本：$currentVersion',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  currentVersion.isEmpty
-                                      ? '当前版本：未知'
-                                      : '当前版本：$currentVersion',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: cs.onSurfaceVariant,
+                                const SizedBox(width: 8),
+                                if (updateBusy)
+                                  const Padding(
+                                    padding: EdgeInsets.all(10),
+                                    child: SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  OutlinedButton.icon(
+                                    onPressed: checkUpdate,
+                                    icon: const Icon(Icons.refresh, size: 16),
+                                    label: const Text('检查更新'),
                                   ),
+                              ],
+                            ),
+                            if (updateLatest != null) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
                                 ),
-                                if (updateLatest != null) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    updateHasUpdate == true
-                                        ? '发现新版本：${updateLatest!.version}'
-                                        : currentVersion.isNotEmpty
-                                        ? '已是最新版本（GitHub 最新：${updateLatest!.version}）'
-                                        : 'GitHub 最新版本：${updateLatest!.version}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w500,
+                                decoration: BoxDecoration(
+                                  color: updateHasUpdate == true
+                                      ? cs.primary.withValues(alpha: 0.08)
+                                      : cs.surfaceContainerHighest.withValues(
+                                          alpha: 0.6,
+                                        ),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      updateHasUpdate == true
+                                          ? Icons.info_outline
+                                          : Icons.check_circle_outline,
+                                      size: 16,
                                       color: updateHasUpdate == true
                                           ? cs.primary
                                           : cs.onSurfaceVariant,
                                     ),
-                                  ),
-                                ],
-                                if (updateError != null) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    updateError!,
-                                    style: TextStyle(
-                                      fontSize: 11.5,
-                                      color: cs.error,
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        updateHasUpdate == true
+                                            ? '发现新版本：${updateLatest!.version}'
+                                            : currentVersion.isNotEmpty
+                                            ? '已是最新版本（GitHub 最新：${updateLatest!.version}）'
+                                            : 'GitHub 最新版本：${updateLatest!.version}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          color: updateHasUpdate == true
+                                              ? cs.primary
+                                              : cs.onSurfaceVariant,
+                                        ),
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          if (updateBusy)
-                            const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                                  ],
                                 ),
                               ),
-                            )
-                          else
-                            OutlinedButton(
-                              onPressed: checkUpdate,
-                              child: const Text('检查更新'),
-                            ),
-                        ],
-                      ),
-                      if (updateHasUpdate == true && updateLatest != null) ...[
-                        const SizedBox(height: 4),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            TextButton(
-                              onPressed: () {
-                                Clipboard.setData(
-                                  ClipboardData(text: updateLatest!.releaseUrl),
-                                );
-                                _toast('下载链接已复制');
-                              },
-                              child: const Text('复制链接'),
-                            ),
-                            TextButton(
-                              onPressed: () =>
-                                  openReleaseUrl(updateLatest!.releaseUrl),
-                              child: const Text('打开下载页'),
-                            ),
+                            ],
+                            if (updateError != null) ...[
+                              const SizedBox(height: 8),
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: cs.errorContainer.withValues(
+                                    alpha: 0.5,
+                                  ),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.error_outline,
+                                      size: 16,
+                                      color: cs.error,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        updateError!,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: cs.error,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            if (hasUpdate) ...[
+                              const SizedBox(height: 8),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  TextButton.icon(
+                                    onPressed: () {
+                                      Clipboard.setData(
+                                        ClipboardData(
+                                          text: updateLatest!.releaseUrl,
+                                        ),
+                                      );
+                                      _toast('下载链接已复制');
+                                    },
+                                    icon: const Icon(Icons.copy, size: 16),
+                                    label: const Text('复制链接'),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  FilledButton.icon(
+                                    onPressed: () => openReleaseUrl(
+                                      updateLatest!.releaseUrl,
+                                    ),
+                                    icon: const Icon(
+                                      Icons.open_in_new,
+                                      size: 16,
+                                    ),
+                                    label: const Text('打开下载页'),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
                         ),
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
               actions: [
-                TextButton(
+                FilledButton.tonal(
                   onPressed: () => Navigator.of(ctx).pop(),
                   child: const Text('关闭'),
                 ),
