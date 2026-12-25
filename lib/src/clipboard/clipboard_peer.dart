@@ -146,6 +146,7 @@ class ClipboardPeerService {
   final String clipboardFilesDir;
   final bool Function()? fileSyncEnabled;
   final Future<void> Function(List<String> paths, String digest)? onRemoteFiles;
+  final void Function(List<Map<String, dynamic>> peers)? onPeersChanged;
   final Map<String, dynamic> Function()? statusProvider;
   final int port;
   RawDatagramSocket? _socket;
@@ -176,20 +177,39 @@ class ClipboardPeerService {
     this.clipboardFilesDir = '',
     this.fileSyncEnabled,
     this.onRemoteFiles,
+    this.onPeersChanged,
     this.statusProvider,
     this.port = clipboardPeerPort,
   }) : _key = Uint8List.fromList(key);
 
   String get id => peerId;
 
-  int get knownPeerCount => _peers.length;
+  List<_PeerRecord> _dedupPeers() {
+    final list = _peers.values.toList()
+      ..sort((a, b) => b.lastSeen.compareTo(a.lastSeen));
+    final seen = <String>{};
+    final out = <_PeerRecord>[];
+    for (final peer in list) {
+      final key = peer.address.isEmpty ? 'id:${peer.id}' : peer.address;
+      if (seen.add(key)) out.add(peer);
+    }
+    return out;
+  }
+
+  int get knownPeerCount => _dedupPeers().length;
 
   List<String> get knownPeerAddresses =>
-      _peers.values.map((peer) => peer.address).toList();
+      _dedupPeers().map((peer) => peer.address).toList();
+
+  void _notifyPeersChanged() {
+    try {
+      onPeersChanged?.call(peerListJson());
+    } catch (_) {}
+  }
 
   List<Map<String, dynamic>> peerListJson() {
     final result = <Map<String, dynamic>>[];
-    for (final peer in _peers.values) {
+    for (final peer in _dedupPeers()) {
       String platform = '';
       String backend = '';
       final infoRaw = _lastPeerStatus[peer.id];
@@ -335,7 +355,12 @@ class ClipboardPeerService {
 
   void _prunePeers() {
     final cutoff = DateTime.now().subtract(const Duration(seconds: 45));
+    final before = _peers.length;
     _peers.removeWhere((_, peer) => peer.lastSeen.isBefore(cutoff));
+    if (_peers.length != before) {
+      _lastPeerStatus.removeWhere((id, _) => !_peers.containsKey(id));
+      _notifyPeersChanged();
+    }
   }
 
   void _sendPacket(Map<String, dynamic> payload) {
@@ -374,11 +399,36 @@ class ClipboardPeerService {
     }
   }
 
+  static bool _peerDisplayInfoChanged(String? previous, String current) {
+    if (previous == current) return false;
+    if (previous == null) return true;
+    try {
+      final a = jsonDecode(previous);
+      final b = jsonDecode(current);
+      if (a is Map && b is Map) {
+        return a['platform'] != b['platform'] || a['backend'] != b['backend'];
+      }
+    } catch (_) {}
+    return true;
+  }
+
   bool _rememberPeer(String id, String address, String? name) {
     if (id.isEmpty || id == peerId) return false;
     final existing = _peers[id];
     if (existing == null) {
       final safeName = (name ?? '').trim();
+      if (address.isNotEmpty) {
+        // A peer restarting gets a new id but keeps the same address; drop
+        // the stale record so the peer list never shows duplicates.
+        final staleIds = <String>[];
+        _peers.forEach((key, peer) {
+          if (key != id && peer.address == address) staleIds.add(key);
+        });
+        for (final staleId in staleIds) {
+          _peers.remove(staleId);
+          _lastPeerStatus.remove(staleId);
+        }
+      }
       _peers[id] = _PeerRecord(id, address, safeName);
       if (_peers.length > 64) {
         String? oldestId;
@@ -389,7 +439,10 @@ class ClipboardPeerService {
             oldestId = entry.key;
           }
         }
-        if (oldestId != null) _peers.remove(oldestId);
+        if (oldestId != null) {
+          _peers.remove(oldestId);
+          _lastPeerStatus.remove(oldestId);
+        }
       }
       stderr.writeln(
         '[hyperconnect] clipboard peer discovered: ${safeName.isEmpty ? id : safeName} @ $address',
@@ -404,7 +457,11 @@ class ClipboardPeerService {
         '[hyperconnect] clipboard peer moved: ${existing.name.isEmpty ? id : existing.name} -> $address',
       );
     }
-    if (name != null && name.trim().isNotEmpty) existing.name = name.trim();
+    final trimmedName = (name ?? '').trim();
+    if (trimmedName.isNotEmpty && existing.name != trimmedName) {
+      existing.name = trimmedName;
+      changed = true;
+    }
     existing.lastSeen = DateTime.now();
     return changed;
   }
@@ -466,9 +523,14 @@ class ClipboardPeerService {
         // Reply by unicast so the peer also learns our address even when
         // broadcast/multicast is blocked in one direction.
         _sendHello(replyTo: sourceAddress);
+        _notifyPeersChanged();
       }
       if (infoJson.isNotEmpty && _lastPeerStatus[from] != infoJson) {
+        final previousInfo = _lastPeerStatus[from];
         _lastPeerStatus[from] = infoJson;
+        if (_peerDisplayInfoChanged(previousInfo, infoJson)) {
+          _notifyPeersChanged();
+        }
         stderr.writeln(
           '[hyperconnect] clipboard peer status ${name ?? from} @ $sourceAddress: $infoJson',
         );
@@ -476,7 +538,7 @@ class ClipboardPeerService {
       return;
     }
     if (type == 'ack') {
-      _rememberPeer(from, sourceAddress, name);
+      if (_rememberPeer(from, sourceAddress, name)) _notifyPeersChanged();
       stderr.writeln(
         '[hyperconnect] clipboard peer ack ${msg['kind']} from $sourceAddress',
       );
@@ -486,7 +548,7 @@ class ClipboardPeerService {
       final msgId = msg['msg'];
       final port = msg['port'];
       if (msgId is! String || port is! int) return;
-      _rememberPeer(from, sourceAddress, name);
+      if (_rememberPeer(from, sourceAddress, name)) _notifyPeersChanged();
       if (_seen.contains(msgId)) return;
       _remember(msgId);
       final host = sourceAddress.isNotEmpty
@@ -513,7 +575,7 @@ class ClipboardPeerService {
           digest is! String) {
         return;
       }
-      _rememberPeer(from, sourceAddress, name);
+      if (_rememberPeer(from, sourceAddress, name)) _notifyPeersChanged();
       if (fileSyncEnabled?.call() != true ||
           onRemoteFiles == null ||
           clipboardFilesDir.isEmpty) {
@@ -538,7 +600,7 @@ class ClipboardPeerService {
     final msgId = msg['msg'];
     final dataB64 = msg['data'];
     if (msgId is! String || dataB64 is! String) return;
-    _rememberPeer(from, sourceAddress, name);
+    if (_rememberPeer(from, sourceAddress, name)) _notifyPeersChanged();
     if (_seen.contains(msgId)) return;
     _remember(msgId);
     try {

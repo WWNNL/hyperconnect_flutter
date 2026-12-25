@@ -302,6 +302,9 @@ class _RuntimePageState extends State<RuntimePage> {
           ...?_clipboardState,
           ...Map<String, dynamic>.from(params),
         };
+        if (params['lanPeerList'] is List) {
+          _lanPeers = _normalizeLanPeers(params['lanPeerList']);
+        }
       } else if (method == 'transfer.progress' && params is Map) {
         _transfer = Map<String, dynamic>.from(params);
         final status = _transfer?['status'];
@@ -331,6 +334,20 @@ class _RuntimePageState extends State<RuntimePage> {
     if (finishedMessage.isNotEmpty) _toast(finishedMessage);
   }
 
+  List<Map<String, dynamic>> _normalizeLanPeers(Object? raw) {
+    if (raw is! List) return [];
+    final seen = <String>{};
+    final out = <Map<String, dynamic>>[];
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final peer = Map<String, dynamic>.from(item);
+      final address = '${peer['address'] ?? ''}'.trim();
+      final key = address.isNotEmpty ? address : 'id:${peer['id'] ?? ''}';
+      if (seen.add(key)) out.add(peer);
+    }
+    return out;
+  }
+
   Future<void> _refreshAll({bool silent = false}) async {
     final client = _client;
     if (client == null) return;
@@ -352,10 +369,7 @@ class _RuntimePageState extends State<RuntimePage> {
         _clipboardState = Map<String, dynamic>.from(clipboard as Map);
         final peerList = _clipboardState?['lanPeerList'];
         if (peerList is List) {
-          _lanPeers = [
-            for (final p in peerList)
-              if (p is Map) Map<String, dynamic>.from(p),
-          ];
+          _lanPeers = _normalizeLanPeers(peerList);
         }
         final t = Map<String, dynamic>.from(transfer as Map);
         if (t['running'] == true) {

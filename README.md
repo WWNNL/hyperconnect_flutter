@@ -290,6 +290,6 @@ C++ runner 仅按 Flutter Linux Embedding API 编写并人工核对签名）。�
 - 手机→电脑剪贴板仅处理内联文本（≤3072 字节）；手机→电脑文件/视频通过小米互传接收并保存到接收目录；超长文本被忽略。
 - 电脑→手机剪贴板仅同步文本；PC↔PC 文本与图片始终同步，普通文件剪贴板同步默认关闭，可在设置中开启（最多 32 个普通文件、总计 1GiB，不支持文件夹）。
 - 文件传输无断点续传；接收端取消未接入；发送端 60s 活动超时 / 600s 接受超时；接收端 60s 空闲超时。
-- Dart `RawDatagramSocket.multicastInterface` 当前未实现，多网卡环境下组播发送默认走系统路由（组播加入仍按网卡执行）；
+- Dart `RawDatagramSocket.multicastInterface` 当前未实现（赋值会抛 `UnimplementedError`），组播发送改为回退到系统默认路由发出（组播加入仍按网卡执行）；
   如遇多网卡发送问题需要改用 FFI `setsockopt` 或按网卡拆 socket。
 - AppData/协议行为基于参考项目分析，HyperOS 系统更新可能导致协议失效。

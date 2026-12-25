@@ -233,6 +233,7 @@ class AppRuntime {
         clipboardFilesDir: p.join(dataDir, 'clipboard-files'),
         fileSyncEnabled: () => fileClipboardEnabled,
         onRemoteFiles: _onPeerFiles,
+        onPeersChanged: _onLanPeersChanged,
         statusProvider: () => {
           'seq': clipboard.changeSeq,
           'enabled': clipboard.enabled,
@@ -381,6 +382,14 @@ class AppRuntime {
     return _applyRemoteClipboardFiles(paths, digest);
   }
 
+  void _onLanPeersChanged(List<Map<String, dynamic>> peers) {
+    _emit('clipboard.stateChanged', {
+      'event': 'lanPeersChanged',
+      'lanPeers': peers.length,
+      'lanPeerList': peers,
+    });
+  }
+
   Future<void> _applyRemoteClipboardFiles(
     List<String> paths,
     String digest,
@@ -474,7 +483,7 @@ class AppRuntime {
           : Platform.isWindows
           ? 'windows'
           : 'linux',
-      'hostVersion': '0.1.3.01-flutter',
+      'hostVersion': '0.1.3.05-flutter',
       'protocolVersion': '1.0.0',
       'deviceName': _deviceName,
       'deviceType': account.deviceType,

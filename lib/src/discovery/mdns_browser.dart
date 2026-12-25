@@ -34,43 +34,68 @@ abstract class MdnsTransport {
 }
 
 class RawMdnsTransport implements MdnsTransport {
-  final RawDatagramSocket socket;
   final _controller = StreamController<MdnsDatagram>.broadcast();
-  StreamSubscription<RawSocketEvent>? _subscription;
+  final Map<String, RawDatagramSocket> _ifaceSockets = {};
+  final Map<String, StreamSubscription<RawSocketEvent>> _ifaceSubs = {};
+  RawDatagramSocket? _fallbackSocket;
+  StreamSubscription<RawSocketEvent>? _fallbackSub;
+  bool _closed = false;
 
-  RawMdnsTransport._(this.socket) {
-    _subscription = socket.listen((event) {
-      if (event == RawSocketEvent.read) {
-        while (true) {
-          final datagram = socket.receive();
-          if (datagram == null) break;
-          if (!_controller.isClosed) {
-            _controller.add(
-              MdnsDatagram(datagram.data, datagram.address.address),
-            );
-          }
-        }
-      }
-    });
-  }
+  RawMdnsTransport._();
 
-  static Future<RawMdnsTransport> create() async {
-    RawDatagramSocket socket;
+  static Future<RawDatagramSocket?> _bind(InternetAddress address) async {
+    RawDatagramSocket? socket;
     try {
       socket = await RawDatagramSocket.bind(
-        InternetAddress.anyIPv4,
+        address,
         mdnsPort,
         reuseAddress: true,
         reusePort: !Platform.isWindows,
       );
-    } catch (_) {
-      socket = await RawDatagramSocket.bind(
+    } catch (_) {}
+    if (socket == null) {
+      try {
+        socket = await RawDatagramSocket.bind(
+          address,
+          mdnsPort,
+          reuseAddress: true,
+          reusePort: false,
+        );
+      } catch (_) {}
+    }
+    return socket;
+  }
+
+  StreamSubscription<RawSocketEvent> _listenSocket(RawDatagramSocket socket) {
+    return socket.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      while (true) {
+        final datagram = socket.receive();
+        if (datagram == null) break;
+        if (!_controller.isClosed) {
+          _controller.add(
+            MdnsDatagram(datagram.data, datagram.address.address),
+          );
+        }
+      }
+    }, onError: (_) {});
+  }
+
+  static Future<RawMdnsTransport> create() async {
+    final transport = RawMdnsTransport._();
+    // Ephemeral fallback socket for unicast traffic when no usable LAN
+    // interfaces are available. Per-interface sockets are created lazily on
+    // joinMulticast so multicast queries actually leave through the right NIC.
+    try {
+      final socket = await RawDatagramSocket.bind(
         InternetAddress.anyIPv4,
         0,
         reuseAddress: true,
       );
-    }
-    return RawMdnsTransport._(socket);
+      transport._fallbackSocket = socket;
+      transport._fallbackSub = transport._listenSocket(socket);
+    } catch (_) {}
+    return transport;
   }
 
   @override
@@ -78,12 +103,44 @@ class RawMdnsTransport implements MdnsTransport {
     InternetAddress group,
     NetworkInterface? iface,
   ) async {
-    try {
-      if (iface != null) {
-        socket.joinMulticast(group, iface);
-      } else {
-        socket.joinMulticast(group);
+    if (_closed) return;
+    if (iface == null) {
+      final fallback = _fallbackSocket;
+      if (fallback != null) {
+        try {
+          fallback.joinMulticast(group);
+        } catch (_) {}
       }
+      return;
+    }
+    var socket = _ifaceSockets[iface.name];
+    if (socket == null) {
+      InternetAddress? local;
+      for (final addr in iface.addresses) {
+        if (isUsableLanIpv4(addr)) {
+          local = addr;
+          break;
+        }
+      }
+      if (local == null) {
+        for (final addr in iface.addresses) {
+          if (addr.type == InternetAddressType.IPv4) {
+            local = addr;
+            break;
+          }
+        }
+      }
+      if (local == null) return;
+      socket = await _bind(local);
+      if (socket == null) return;
+      try {
+        socket.multicastLoopback = true;
+      } catch (_) {}
+      _ifaceSockets[iface.name] = socket;
+      _ifaceSubs[iface.name] = _listenSocket(socket);
+    }
+    try {
+      socket.joinMulticast(group, iface);
     } catch (_) {}
   }
 
@@ -94,12 +151,22 @@ class RawMdnsTransport implements MdnsTransport {
     int port, {
     NetworkInterface? iface,
   }) {
-    try {
-      if (iface != null) {
-        socket.multicastInterface = iface;
-      }
-      socket.send(data, dest, port);
-    } catch (_) {}
+    if (_closed) return;
+    final targets = <RawDatagramSocket>[];
+    if (iface != null) {
+      final socket = _ifaceSockets[iface.name];
+      if (socket != null) targets.add(socket);
+    }
+    if (targets.isEmpty) targets.addAll(_ifaceSockets.values);
+    if (targets.isEmpty) {
+      final fallback = _fallbackSocket;
+      if (fallback != null) targets.add(fallback);
+    }
+    for (final socket in targets.toSet()) {
+      try {
+        socket.send(data, dest, port);
+      } catch (_) {}
+    }
   }
 
   @override
@@ -107,8 +174,28 @@ class RawMdnsTransport implements MdnsTransport {
 
   @override
   Future<void> close() async {
-    await _subscription?.cancel();
-    socket.close();
+    if (_closed) return;
+    _closed = true;
+    for (final sub in _ifaceSubs.values) {
+      try {
+        await sub.cancel();
+      } catch (_) {}
+    }
+    _ifaceSubs.clear();
+    for (final socket in _ifaceSockets.values) {
+      try {
+        socket.close();
+      } catch (_) {}
+    }
+    _ifaceSockets.clear();
+    try {
+      await _fallbackSub?.cancel();
+    } catch (_) {}
+    _fallbackSub = null;
+    try {
+      _fallbackSocket?.close();
+    } catch (_) {}
+    _fallbackSocket = null;
     await _controller.close();
   }
 }
