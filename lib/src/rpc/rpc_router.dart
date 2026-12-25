@@ -99,6 +99,7 @@ class RpcRouter {
           'receiveDirectory': runtime.receiveDir,
           'mitalkId': runtime.sessionManager.mitalkId,
           'clipboardEnabled': runtime.clipboard.enabled,
+          'fileClipboardEnabled': runtime.fileClipboardEnabled,
           'dataDir': runtime.dataDir,
         };
       case 'settings.set':
@@ -206,6 +207,7 @@ class RpcRouter {
 
   Map<String, dynamic> _clipboardState() => {
     'enabled': runtime.clipboard.enabled,
+    'fileClipboardEnabled': runtime.fileClipboardEnabled,
     'backend': runtime.clipboard.backend.name,
     'changeSeq': runtime.clipboard.changeSeq,
     'lastEvent': runtime.lastClipboardState,
@@ -285,6 +287,16 @@ class RpcRouter {
         'event': 'enabledChanged',
         'enabled': value,
       });
+      return {'accepted': true};
+    }
+    if (key == 'fileClipboardEnabled') {
+      if (value is! bool) {
+        return {
+          'accepted': false,
+          'reason': 'Invalid fileClipboardEnabled value',
+        };
+      }
+      await runtime.setFileClipboardEnabled(value);
       return {'accepted': true};
     }
     return {'accepted': true};

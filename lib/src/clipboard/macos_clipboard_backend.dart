@@ -387,6 +387,71 @@ try {
     }
   }
 
+  Future<bool> _writeFilesJxa(List<String> paths) async {
+    final literal = paths.map(jsonEncode).join(', ');
+    final script =
+        '''
+ObjC.import('AppKit');
+function isNil(x) {
+  if (!x) return true;
+  try {
+    var n = x.isNil;
+    if (typeof n === 'function') return !!n.call(x);
+    if (typeof n === 'boolean') return n;
+  } catch (e) {}
+  return false;
+}
+try {
+  var pb = \$.NSPasteboard.generalPasteboard;
+  var paths = [$literal];
+  var urls = [];
+  for (var i = 0; i < paths.length; i++) {
+    urls.push(\$.NSURL.fileURLWithPath(paths[i]));
+  }
+  if (urls.length === 0) {
+    JSON.stringify({ok: false});
+  } else {
+    pb.clearContents;
+    var ok = pb.writeObjects(\$(urls));
+    JSON.stringify({ok: !!ok});
+  }
+} catch (e) {
+  JSON.stringify({ok: false, error: String(e)});
+}
+''';
+    final r = await _runCmd('/usr/bin/osascript', [
+      '-l',
+      'JavaScript',
+      '-e',
+      script,
+    ], timeout: const Duration(seconds: 5));
+    return r != null &&
+        r.exitCode == 0 &&
+        r.stdout.trim().contains('"ok":true');
+  }
+
+  Future<bool> _writeFilesAppleScript(List<String> paths) async {
+    String escape(String value) =>
+        value.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+    final items = paths
+        .map((path) => 'POSIX file "${escape(path)}"')
+        .join(', ');
+    final target = paths.length == 1 ? items : '{$items}';
+    final r = await _runCmd('/usr/bin/osascript', [
+      '-e',
+      'set the clipboard to $target',
+    ], timeout: const Duration(seconds: 5));
+    return r != null && r.exitCode == 0;
+  }
+
+  @override
+  Future<void> writeFiles(List<String> paths) async {
+    if (paths.isEmpty) throw ArgumentError('No files to write');
+    var ok = await _writeFilesJxa(paths);
+    if (!ok) ok = await _writeFilesAppleScript(paths);
+    if (!ok) throw StateError('macOS clipboard file write failed');
+  }
+
   @override
   Future<void> writeText(String text) async {
     if (await _writeTextJxa(text)) return;

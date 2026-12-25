@@ -29,6 +29,7 @@ class AppRuntime {
   final String dataDir;
   String receiveDir;
   String socketPath;
+  bool fileClipboardEnabled;
 
   late final AccountManager account;
   late final ClipboardManager clipboard;
@@ -58,6 +59,7 @@ class AppRuntime {
   int _lastClipCount = 0;
   String? _lastTextHash;
   String? _lastImageHash;
+  Set<String>? _lastAppliedFilePaths;
 
   AppRuntime({
     String? dataDir,
@@ -70,6 +72,7 @@ class AppRuntime {
     SessionTimings? timings,
     String? initialMitalkId,
     bool clipboardEnabled = true,
+    this.fileClipboardEnabled = false,
   }) : dataDir = dataDir ?? defaultDataDir(),
        receiveDir = receiveDir ?? defaultDownloadDir(),
        socketPath = socketPath ?? defaultSocketPath() {
@@ -128,6 +131,19 @@ class AppRuntime {
     _emit('settings.deviceNameChanged', {'deviceName': name});
   }
 
+  Future<void> setFileClipboardEnabled(bool enabled) async {
+    fileClipboardEnabled = enabled;
+    await privateSaveString(
+      p.join(dataDir, 'file-clipboard-enabled.txt'),
+      enabled ? '1' : '0',
+    );
+    _emit('clipboard.stateChanged', {
+      'event': 'fileClipboardChanged',
+      'enabled': enabled,
+      'fileClipboardEnabled': enabled,
+    });
+  }
+
   void _emit(String event, Map<String, dynamic> params) {
     if (event == 'transfer.progress') {
       final status = params['status'];
@@ -161,6 +177,12 @@ class AppRuntime {
       try {
         _deviceName = normalizeDeviceName(savedName);
       } catch (_) {}
+    }
+    final savedFileClipboard = await readFileStringIfExists(
+      p.join(dataDir, 'file-clipboard-enabled.txt'),
+    );
+    if (savedFileClipboard != null) {
+      fileClipboardEnabled = savedFileClipboard.trim() == '1';
     }
     sessionManager.deviceName = _deviceName;
     await account.restoreCachedSession();
@@ -208,9 +230,13 @@ class AppRuntime {
         deviceName: _deviceName,
         onRemoteText: _onPeerText,
         onRemoteImage: _onPeerImage,
+        clipboardFilesDir: p.join(dataDir, 'clipboard-files'),
+        fileSyncEnabled: () => fileClipboardEnabled,
+        onRemoteFiles: _onPeerFiles,
         statusProvider: () => {
           'seq': clipboard.changeSeq,
           'enabled': clipboard.enabled,
+          'fileClipboard': fileClipboardEnabled,
           'backend': clipboard.backend.name,
           'platform': Platform.isMacOS
               ? 'macos'
@@ -254,6 +280,7 @@ class AppRuntime {
           if (hash == _lastTextHash) return;
           _lastTextHash = hash;
           _lastLocalClipKind = 'text';
+          _lastAppliedFilePaths = null;
           await sessionManager.broadcastLocalClipboardContent(update.content);
           _peerService?.broadcastText(text);
           stderr.writeln(
@@ -261,17 +288,35 @@ class AppRuntime {
           );
         case ClipboardImage(:final name, :final bytes):
           _lastLocalClipKind = 'image';
-          await sessionManager.broadcastLocalClipboardContent(update.content);
+          _lastAppliedFilePaths = null;
+          // Images are not synced to phones; only mirror them to other PCs.
           await _broadcastLocalImageToPeers(name, 'image/png', bytes);
           stderr.writeln(
             '[hyperconnect] local clipboard changed: image (${bytes.length} bytes)',
           );
         case ClipboardFiles(:final paths):
           _lastLocalClipKind = 'files';
-          await sessionManager.broadcastLocalClipboardContent(update.content);
-          await _broadcastLocalImageFileToPeers(paths);
+          final applied = _lastAppliedFilePaths;
+          if (applied != null &&
+              applied.length == paths.length &&
+              paths.every(applied.contains)) {
+            _lastAppliedFilePaths = null;
+            stderr.writeln(
+              '[hyperconnect] clipboard files updated from LAN peer',
+            );
+            break;
+          }
+          // Copied files are not synced to phones. When PC↔PC file clipboard
+          // sync is enabled, send them as files so the peer can paste them in
+          // its file manager; otherwise keep mirroring image files as images.
+          final digest = fileClipboardEnabled
+              ? await _peerService?.broadcastFiles(paths)
+              : null;
+          if (digest == null) {
+            await _broadcastLocalImageFileToPeers(paths);
+          }
           stderr.writeln(
-            '[hyperconnect] local clipboard changed: files (${paths.length})',
+            '[hyperconnect] local clipboard changed: files (${paths.length}${digest != null ? ', synced to PCs' : ''})',
           );
         case ClipboardUnsupported():
           _lastLocalClipKind = 'unsupported';
@@ -330,6 +375,26 @@ class AppRuntime {
 
   void _onPeerImage(String fileName, String mime, Uint8List bytes) {
     unawaited(_applyRemoteClipboardImage(fileName, mime, bytes));
+  }
+
+  Future<void> _onPeerFiles(List<String> paths, String digest) {
+    return _applyRemoteClipboardFiles(paths, digest);
+  }
+
+  Future<void> _applyRemoteClipboardFiles(
+    List<String> paths,
+    String digest,
+  ) async {
+    if (!fileClipboardEnabled || paths.isEmpty) {
+      throw StateError('File clipboard sync disabled');
+    }
+    final seq = await clipboard.writeRemoteFiles(paths);
+    _lastClipCount = seq;
+    _lastLocalClipKind = 'files';
+    _lastAppliedFilePaths = paths.toSet();
+    stderr.writeln(
+      '[hyperconnect] received clipboard files from LAN peer (${paths.length} file(s), digest ${digest.length > 12 ? digest.substring(0, 12) : digest})',
+    );
   }
 
   Future<void> _applyRemoteClipboardImage(
@@ -409,13 +474,14 @@ class AppRuntime {
           : Platform.isWindows
           ? 'windows'
           : 'linux',
-      'hostVersion': '0.1.2.12-flutter',
+      'hostVersion': '0.1.2.18-flutter',
       'protocolVersion': '1.0.0',
       'deviceName': _deviceName,
       'deviceType': account.deviceType,
       'singleInstance': instanceLock != null,
       'dataDir': dataDir,
       'receiveDirectory': receiveDir,
+      'fileClipboardEnabled': fileClipboardEnabled,
       'socketPath': socketPath,
       'account': account.statusJson(),
       'clipboard': {

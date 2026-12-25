@@ -6,7 +6,6 @@ import 'dart:typed_data';
 import 'package:pointycastle/export.dart';
 
 import '../account/account_client.dart';
-import '../clipboard/clipboard_files.dart';
 import '../clipboard/clipboard_types.dart';
 import '../clipboard/message_center.dart';
 import '../core/address.dart';
@@ -131,10 +130,6 @@ class SessionClipboardText extends LyraSessionEvent {
   const SessionClipboardText(this.text);
 }
 
-class SessionClipboardImageOffered extends LyraSessionEvent {
-  const SessionClipboardImageOffered();
-}
-
 class LyraSession {
   final SessionConfig config;
   final HostPort target;
@@ -172,7 +167,6 @@ class LyraSession {
   FileReceiver? _portProbe;
   String? _incomingOpId;
   ShareSender? _sender;
-  ClipboardOffer? _clipboardOffer;
   String? _lastText;
   int _sequence = 0;
   DateTime _lastShareScan = DateTime.fromMillisecondsSinceEpoch(0);
@@ -283,10 +277,6 @@ class LyraSession {
       _incomingOpId = null;
       await p.dispose();
     }
-    if (_clipboardOffer != null) {
-      await _clipboardOffer!.close();
-      _clipboardOffer = null;
-    }
   }
 
   Future<void> _pump() async {
@@ -340,11 +330,6 @@ class LyraSession {
     if (probe != null) {
       try {
         await probe.poll();
-        final sentCount = probe.takeSent();
-        if (sentCount != null) {
-          onEvent(SessionClipboardSent(sentCount));
-          _lastReceived = DateTime.now();
-        }
         final manifest = probe.takeManifest();
         if (manifest != null) {
           final op = 'recv-${hexLower(randomBytes(8))}';
@@ -591,7 +576,8 @@ class LyraSession {
       }
       if (incoming != null) {
         if (_sender != null) return;
-        if (isClipboardService(incoming.service) && _clipboardOffer == null) {
+        if (isClipboardService(incoming.service)) {
+          // Clipboard offers are not served to phones anymore.
           return;
         }
         await _dropProbe();
@@ -821,14 +807,6 @@ class LyraSession {
           transferKey: request.transferKey,
           receiveDirectory: config.receiveDir,
         );
-        if (_fileService != null && isClipboardService(_fileService!)) {
-          final offer = _clipboardOffer;
-          if (offer == null) {
-            await probe.dispose();
-            throw const FormatException('Expired clipboard offer');
-          }
-          probe.serveClipboard(offer);
-        }
         final response = portResponse(request, 1, probe.port);
         final payload = <int>[_fileConnection!.peerId, 0, ...response];
         _transport!.sendBody(lyraFrame(0x29, payload));
@@ -871,13 +849,6 @@ class LyraSession {
         stderr.writeln(
           '[hyperconnect] phone clipboard -> pc (${utf8.encode(ev.text).length} bytes)',
         );
-        await _closeClipboardOffer();
-        if (_fileService != null && isClipboardService(_fileService!)) {
-          await _dropProbe();
-          _fileConnection = null;
-          _filePortBinding = null;
-          _fileService = null;
-        }
         _lastText = ev.text;
         onEvent(SessionClipboardText(ev.text));
         onEvent(SessionClipboardReceived(utf8.encode(ev.text).length));
@@ -907,41 +878,11 @@ class LyraSession {
           );
         }
         _lastText = text;
-      case ClipboardImage(:final name, :final bytes):
-        _sequence = (_sequence % 127) + 1;
-        try {
-          await _closeClipboardOffer();
-          final offer = await ClipboardOffer.fromContent(
-            ClipboardImage(name, bytes),
-            _sequence,
-          );
-          transport.sendBody(encryptedPayload(key, offer.announcement()));
-          onEvent(const SessionClipboardImageOffered());
-          _clipboardOffer = offer;
-          _lastText = null;
-        } catch (_) {}
-      case ClipboardFiles(:final paths):
-        _sequence = (_sequence % 127) + 1;
-        try {
-          await _closeClipboardOffer();
-          final offer = await ClipboardOffer.fromContent(
-            ClipboardFiles(paths),
-            _sequence,
-          );
-          transport.sendBody(encryptedPayload(key, offer.announcement()));
-          _clipboardOffer = offer;
-          _lastText = null;
-        } catch (_) {}
+      case ClipboardImage() || ClipboardFiles():
+        // Only clipboard text is synced to the phone.
+        _lastText = null;
       case ClipboardUnsupported():
         break;
-    }
-  }
-
-  Future<void> _closeClipboardOffer() async {
-    final offer = _clipboardOffer;
-    _clipboardOffer = null;
-    if (offer != null) {
-      await offer.close();
     }
   }
 

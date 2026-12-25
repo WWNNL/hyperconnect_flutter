@@ -1,7 +1,7 @@
 name: hyperconnect_flutter
 description: "Flutter/Dart implementation of Xiaomi HyperConnect Linux core features."
 publish_to: 'none'
-version: 0.1.2+8
+version: 0.1.2+9
 
 environment:
   sdk: ^3.14.3

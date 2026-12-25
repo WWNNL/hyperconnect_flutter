@@ -10,8 +10,9 @@ import 'support/fakes.dart';
 
 Future<AppRuntime> makeRuntime(
   String dir,
-  MemoryClipboardBackend backend,
-) async {
+  MemoryClipboardBackend backend, {
+  bool fileClipboardEnabled = false,
+}) async {
   await Directory(dir).create(recursive: true);
   await File('$dir/lv2-cert.pem').writeAsString('shared-account-cert-for-test');
   final rt = AppRuntime(
@@ -21,6 +22,7 @@ Future<AppRuntime> makeRuntime(
     http: MockHttpTransport([]),
     clipboardBackend: backend,
     mdnsBrowser: fakeMdnsBrowser(),
+    fileClipboardEnabled: fileClipboardEnabled,
   );
   await rt.start(enableRpc: false);
   return rt;
@@ -89,6 +91,49 @@ void main() {
               : 'image/gif',
         );
       }
+    } finally {
+      await a?.stop();
+      await b?.stop();
+      await root.delete(recursive: true);
+    }
+  });
+
+  test('two runtimes synchronize file clipboard over LAN peers', () async {
+    final root = await Directory.systemTemp.createTemp('hc-peer-files-');
+    final backendA = MemoryClipboardBackend();
+    final backendB = MemoryClipboardBackend();
+    AppRuntime? a;
+    AppRuntime? b;
+    try {
+      a = await makeRuntime(
+        '${root.path}/a',
+        backendA,
+        fileClipboardEnabled: true,
+      );
+      b = await makeRuntime(
+        '${root.path}/b',
+        backendB,
+        fileClipboardEnabled: true,
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      final bytes = Uint8List.fromList(List.generate(300000, (i) => i % 251));
+      final fileA = File('${root.path}/report.bin');
+      await fileA.writeAsBytes(bytes);
+      backendA.setFiles([fileA.path]);
+      await waitFor(
+        () => backendB.files != null && backendB.files!.length == 1,
+        timeout: const Duration(seconds: 8),
+      );
+      expect(backendB.files, isNotNull);
+      expect(backendB.files!.length, 1);
+      final received = File(backendB.files!.single);
+      expect(await received.exists(), isTrue);
+      expect(await received.readAsBytes(), bytes);
+      expect(received.path, contains('clipboard-files'));
+      // The receiver must not bounce the received file list back.
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(backendA.files, [fileA.path]);
+      expect(backendA.writtenFileLists, isEmpty);
     } finally {
       await a?.stop();
       await b?.stop();

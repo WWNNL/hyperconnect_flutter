@@ -5,7 +5,6 @@ import 'dart:typed_data';
 
 import 'package:pointycastle/export.dart';
 
-import '../clipboard/clipboard_files.dart';
 import '../core/bytes.dart';
 import '../core/crypto.dart';
 import '../core/der.dart';
@@ -439,15 +438,6 @@ class ReceiveManifestInfo {
   });
 }
 
-class _ClipboardSend {
-  final int index;
-  final int id;
-  bool ready = false;
-  int offset = 0;
-  bool ending = false;
-  _ClipboardSend(this.index, this.id);
-}
-
 class FileReceiver {
   final String peerIp;
   final List<int> transferKey;
@@ -479,10 +469,6 @@ class FileReceiver {
   Uint8List? _completion;
   final List<Uint8List> _tcpChunks = [];
   Uint8List _tcpLeftover = Uint8List(0);
-  ClipboardOffer? _clipboard;
-  final List<_ClipboardSend> _sends = [];
-  int _sent = 0;
-  int? _sentPending;
   int _listenerPort = 0;
 
   FileReceiver._({
@@ -584,10 +570,6 @@ class FileReceiver {
 
   bool get running => !_done;
 
-  void serveClipboard(ClipboardOffer offer) {
-    _clipboard = offer;
-  }
-
   int? takeManifestCount() => _savedPending;
   ReceiveManifestInfo? takeManifest() {
     final v = _manifestPending;
@@ -607,16 +589,7 @@ class FileReceiver {
     return v;
   }
 
-  int? takeSent() {
-    final v = _sentPending;
-    _sentPending = null;
-    return v;
-  }
-
   bool completed() {
-    if (_clipboard != null) {
-      return _sent > 0 && _sends.isEmpty;
-    }
     return _saved.isNotEmpty && _saved.every((s) => s);
   }
 
@@ -630,9 +603,7 @@ class FileReceiver {
       await _stream?.close();
     } catch (_) {}
     _stream = null;
-    if (_sends.isNotEmpty ||
-        (_clipboard != null && !completed()) ||
-        (_clipboard == null && !completed())) {
+    if (!completed()) {
       throw const FormatException(
         'File connection ended before transfer completed',
       );
@@ -689,10 +660,6 @@ class FileReceiver {
           final negotiation = negotiationReply(message, 1);
           if (negotiation != null) {
             reliable.send(negotiation);
-            if (_clipboard != null) {
-              reliable.flush();
-              return;
-            }
             final challenge = randomBytes(16);
             _dataKey = challenge;
             final offer = dataSocketOffer(_listenerPort, challenge);
@@ -712,69 +679,9 @@ class FileReceiver {
       await _finish();
       return;
     }
-    await _sendPending();
   }
 
   Future<void> _handleEncryptedPacket(TlvNode packet, Kcp reliable) async {
-    final offer = _clipboard;
-    if (offer != null) {
-      if (packet.kind == 0x100 && packet.tag == 1) {
-        final fields = tlvNodes(packet.value);
-        if (fields == null ||
-            fields.length != 1 ||
-            fields.first.kind != 5 ||
-            fields.first.tag != 0) {
-          throw const FormatException('Invalid clipboard byte frame');
-        }
-        final reply = await offer.reply(fields.first.value);
-        reliable.send(sealBulk(transferKey, sdkBytes(reply.message)));
-        final index = reply.fileIndex;
-        if (index != null) {
-          if (_sends.length >= 128) {
-            throw const FormatException('Too many clipboard file requests');
-          }
-          final id = (readU32le(randomBytes(4), 0) & 0x3fffffff) + 1;
-          if (_sends.any((s) => s.id == id)) {
-            throw const FormatException('Duplicate stream identity');
-          }
-          final source = offer.files[index];
-          await source.check();
-          reliable.send(
-            sealBulk(
-              transferKey,
-              sdkStream(id, source.size, source.name, source.mime),
-            ),
-          );
-          _sends.add(_ClipboardSend(index, id));
-        }
-        reliable.flush();
-        return;
-      }
-      if (packet.kind == 0x100 && packet.tag == 2) {
-        final ev = sdkEventValue(packet);
-        final send = _sends.where((s) => s.id == ev.id).firstOrNull;
-        if (send == null) {
-          throw const FormatException('Unknown clipboard stream identity');
-        }
-        if (ev.event == 2) {
-          send.ready = true;
-        } else if (ev.event == 3) {
-          final source = offer.files[send.index];
-          await source.check();
-          if (!send.ready || send.offset != source.size) {
-            throw const FormatException('Premature clipboard completion');
-          }
-          _sends.removeWhere((s) => s.id == ev.id);
-          _sent++;
-          _sentPending = _sent;
-        } else {
-          throw const FormatException('Phone cancelled clipboard file request');
-        }
-        reliable.flush();
-        return;
-      }
-      throw const FormatException('Unsupported clipboard SDK frame');
-    }
     if (packet.kind == 0x100 && packet.tag == 1) {
       final fields = tlvNodes(packet.value);
       if (fields != null) {
@@ -968,28 +875,6 @@ class FileReceiver {
       }
       reliable.send(sealBulk(transferKey, message));
       reliable.flush();
-    }
-  }
-
-  Future<void> _sendPending() async {
-    final offer = _clipboard;
-    final reliable = _reliable;
-    if (offer == null || reliable == null) return;
-    for (final send in _sends) {
-      if (!send.ready || send.ending) continue;
-      for (var i = 0; i < 4; i++) {
-        if (reliable.waitSnd >= 64) break;
-        final bytes = await offer.files[send.index].read(send.offset);
-        final ending = bytes.isEmpty;
-        final message = sdkData(send.id, send.offset, bytes);
-        reliable.send(sealBulk(transferKey, message));
-        send.offset += bytes.length;
-        send.ending = ending;
-        _lastActivity = DateTime.now();
-        if (ending) break;
-      }
-      reliable.flush();
-      break;
     }
   }
 

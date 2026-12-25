@@ -29,6 +29,10 @@ abstract class ClipboardBackend {
   Future<void> writeImage(String fileName, String mime, Uint8List bytes) async {
     throw UnsupportedError('image clipboard not supported by $name');
   }
+
+  Future<void> writeFiles(List<String> paths) async {
+    throw UnsupportedError('file clipboard not supported by $name');
+  }
 }
 
 class MemoryClipboardBackend implements ClipboardBackend {
@@ -41,6 +45,7 @@ class MemoryClipboardBackend implements ClipboardBackend {
   final List<String> writtenTexts = [];
   final List<({String fileName, String mime, Uint8List bytes})> writtenImages =
       [];
+  final List<List<String>> writtenFileLists = [];
 
   MemoryClipboardBackend({this.text});
 
@@ -101,6 +106,13 @@ class MemoryClipboardBackend implements ClipboardBackend {
       bytes: Uint8List.fromList(bytes),
     ));
     setImagePng(Uint8List.fromList(bytes));
+  }
+
+  @override
+  Future<void> writeFiles(List<String> paths) async {
+    final copy = List<String>.of(paths);
+    writtenFileLists.add(copy);
+    setFiles(copy);
   }
 }
 
@@ -491,6 +503,36 @@ class ProcessClipboardBackend implements ClipboardBackend {
     } else if (_x11 != null) {
       await _run('xclip', ['-selection', 'clipboard', '-i'], stdin: bytes);
     } else if (!await _klipperSet(text)) {
+      throw StateError('Clipboard unavailable');
+    }
+  }
+
+  @override
+  Future<void> writeFiles(List<String> paths) async {
+    await _init();
+    if (paths.isEmpty) throw ArgumentError('No files to write');
+    final uris = paths.map((path) => Uri.file(path).toString()).join('\r\n');
+    final payload = utf8.encode('$uris\r\n');
+    if (_wayland != null) {
+      final r = await _run('wl-copy', [
+        '--type',
+        'text/uri-list',
+      ], stdin: payload);
+      if (r == null || r.exitCode != 0) {
+        throw StateError('wl-copy file clipboard write failed');
+      }
+    } else if (_x11 != null) {
+      final r = await _run('xclip', [
+        '-selection',
+        'clipboard',
+        '-t',
+        'text/uri-list',
+        '-i',
+      ], stdin: payload);
+      if (r == null || r.exitCode != 0) {
+        throw StateError('xclip file clipboard write failed');
+      }
+    } else {
       throw StateError('Clipboard unavailable');
     }
   }

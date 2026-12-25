@@ -17,6 +17,7 @@ import 'src/clipboard/macos_clipboard_backend.dart';
 import 'src/clipboard/windows_clipboard_backend.dart';
 import 'src/core/autostart.dart';
 import 'src/core/macos_dock.dart';
+import 'src/core/update_checker.dart';
 import 'src/runtime.dart';
 import 'src/rpc/rpc_client.dart';
 
@@ -574,10 +575,15 @@ class _RuntimePageState extends State<RuntimePage> {
     bool? autostartEnabled;
     bool? startHiddenEnabled;
     bool dockVisible = true;
+    var fileClipboardEnabled = false;
     try {
       autostartEnabled = await autostart.isEnabled();
       startHiddenEnabled = await autostart.isStartHidden();
       if (Platform.isMacOS) dockVisible = await macDock.load();
+      final settings = await _client?.call('settings.get');
+      if (settings is Map && settings['fileClipboardEnabled'] == true) {
+        fileClipboardEnabled = true;
+      }
     } catch (_) {
       autostartEnabled ??= false;
       startHiddenEnabled ??= false;
@@ -585,9 +591,17 @@ class _RuntimePageState extends State<RuntimePage> {
     var autostartBusy = false;
     var startHiddenBusy = false;
     var dockBusy = false;
+    var fileClipboardBusy = false;
     String? autostartError;
     String? startHiddenError;
     String? dockError;
+    String? fileClipboardError;
+    final updateChecker = UpdateChecker();
+    final currentVersion = (_status?['hostVersion'] as String?)?.trim() ?? '';
+    var updateBusy = false;
+    bool? updateHasUpdate;
+    UpdateInfo? updateLatest;
+    String? updateError;
     await showDialog<void>(
       context: context,
       builder: (ctx) {
@@ -780,6 +794,73 @@ class _RuntimePageState extends State<RuntimePage> {
               }
             }
 
+            Future<void> toggleFileClipboard(bool value) async {
+              if (fileClipboardBusy) return;
+              final previous = fileClipboardEnabled;
+              setDialogState(() {
+                fileClipboardBusy = true;
+                fileClipboardError = null;
+              });
+              try {
+                final res = await _client?.call('settings.set', {
+                  'key': 'fileClipboardEnabled',
+                  'value': value,
+                });
+                if (res is! Map || res['accepted'] != true) {
+                  throw StateError(
+                    res is Map ? '${res['reason'] ?? '设置失败'}' : '后台服务未连接',
+                  );
+                }
+                fileClipboardEnabled = value;
+                if (mounted) {
+                  _toast(value ? '已开启 PC↔PC 文件剪贴板同步' : '已关闭 PC↔PC 文件剪贴板同步');
+                }
+              } catch (e) {
+                fileClipboardEnabled = previous;
+                fileClipboardError = '设置失败：$e';
+              } finally {
+                fileClipboardBusy = false;
+                if (ctx.mounted) setDialogState(() {});
+              }
+            }
+
+            Future<void> checkUpdate() async {
+              if (updateBusy) return;
+              setDialogState(() {
+                updateBusy = true;
+                updateError = null;
+              });
+              try {
+                final result = await updateChecker.check(currentVersion);
+                updateLatest = result.latest;
+                updateHasUpdate = result.hasUpdate;
+              } catch (e) {
+                updateError = '检查更新失败：$e';
+              } finally {
+                updateBusy = false;
+                if (ctx.mounted) setDialogState(() {});
+              }
+            }
+
+            Future<void> openReleaseUrl(String url) async {
+              try {
+                if (Platform.isWindows) {
+                  await Process.start('cmd', [
+                    '/c',
+                    'start',
+                    '',
+                    url,
+                  ], mode: ProcessStartMode.detached);
+                } else if (Platform.isMacOS) {
+                  await Process.start('open', [url]);
+                } else {
+                  await Process.start('xdg-open', [url]);
+                }
+              } catch (e) {
+                if (mounted) _toast('打开链接失败：$e');
+              }
+            }
+
             return AlertDialog(
               title: const Text('设置'),
               content: SizedBox(
@@ -843,6 +924,120 @@ class _RuntimePageState extends State<RuntimePage> {
                           busy: dockBusy,
                           error: dockError,
                           onChanged: toggleDock,
+                        ),
+                      ],
+                      const SizedBox(height: 8),
+                      Divider(
+                        height: 1,
+                        color: Colors.black.withValues(alpha: 0.06),
+                      ),
+                      const SizedBox(height: 10),
+                      switchRow(
+                        title: 'PC↔PC 文件剪贴板同步',
+                        subtitle: '复制文件后在另一台电脑的文件管理器中可直接粘贴（需两端开启）',
+                        value: fileClipboardEnabled,
+                        busy: fileClipboardBusy,
+                        error: fileClipboardError,
+                        onChanged: toggleFileClipboard,
+                      ),
+                      const SizedBox(height: 8),
+                      Divider(
+                        height: 1,
+                        color: Colors.black.withValues(alpha: 0.06),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'GitHub 检测更新',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  currentVersion.isEmpty
+                                      ? '当前版本：未知'
+                                      : '当前版本：$currentVersion',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                if (updateLatest != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    updateHasUpdate == true
+                                        ? '发现新版本：${updateLatest!.version}'
+                                        : currentVersion.isNotEmpty
+                                        ? '已是最新版本（GitHub 最新：${updateLatest!.version}）'
+                                        : 'GitHub 最新版本：${updateLatest!.version}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
+                                      color: updateHasUpdate == true
+                                          ? cs.primary
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                                if (updateError != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    updateError!,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: cs.error,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          if (updateBusy)
+                            const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          else
+                            OutlinedButton(
+                              onPressed: checkUpdate,
+                              child: const Text('检查更新'),
+                            ),
+                        ],
+                      ),
+                      if (updateHasUpdate == true && updateLatest != null) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            TextButton(
+                              onPressed: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: updateLatest!.releaseUrl),
+                                );
+                                _toast('下载链接已复制');
+                              },
+                              child: const Text('复制链接'),
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  openReleaseUrl(updateLatest!.releaseUrl),
+                              child: const Text('打开下载页'),
+                            ),
+                          ],
                         ),
                       ],
                     ],

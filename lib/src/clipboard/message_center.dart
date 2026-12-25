@@ -34,7 +34,9 @@ class ClipboardTopic {
 }
 
 List<ClipboardTopic>? decodeClipboardTopics(List<int> rawPacket) {
-  final packet = rawPacket is Uint8List ? rawPacket : Uint8List.fromList(rawPacket);
+  final packet = rawPacket is Uint8List
+      ? rawPacket
+      : Uint8List.fromList(rawPacket);
   if (packet.isEmpty || packet.length > _maxPacket) return null;
   var pos = 1; // skip packet flags
   final topics = <ClipboardTopic>[];
@@ -63,12 +65,14 @@ List<ClipboardTopic>? decodeClipboardTopics(List<int> rawPacket) {
     if (pos + length > packet.length) return null;
     final extension = Uint8List.sublistView(packet, pos, pos + length);
     pos += length;
-    topics.add(ClipboardTopic(
-      id: id,
-      sequence: header1 & 15,
-      base: Uint8List.fromList(base),
-      extension: Uint8List.fromList(extension),
-    ));
+    topics.add(
+      ClipboardTopic(
+        id: id,
+        sequence: header1 & 15,
+        base: Uint8List.fromList(base),
+        extension: Uint8List.fromList(extension),
+      ),
+    );
   }
   return topics;
 }
@@ -136,30 +140,5 @@ Uint8List? clipboardTextPayload(String text, int sequence) {
     packet.add(len >> 7);
   }
   packet.addAll(bytes);
-  return _envelope(packet);
-}
-
-Uint8List? clipboardFilePayload(String name, int sequence, List<int> mimes) {
-  final nameBytes = utf8.encode(name);
-  if (nameBytes.isEmpty || nameBytes.length > 240) return null;
-  if (mimes.isEmpty || mimes.length > 128) return null;
-  final base = <int>[
-    ((sequence & 127) << 1) | 1,
-    ...mimes.take(7),
-  ];
-  final packet = <int>[
-    0,
-    clipboardTopic,
-    ((base.length & 0xff) << 4) | (sequence & 15),
-    ...base,
-  ];
-  final len = nameBytes.length;
-  if (len < 128) {
-    packet.add(len);
-  } else {
-    packet.add((len & 127) | 128);
-    packet.add(len >> 7);
-  }
-  packet.addAll(nameBytes);
   return _envelope(packet);
 }

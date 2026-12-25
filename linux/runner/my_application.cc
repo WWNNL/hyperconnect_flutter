@@ -285,6 +285,35 @@ static FlValue* clipboard_read_value() {
   return map;
 }
 
+struct ClipboardFileData {
+  gchar* uri_list;
+  gchar* gnome_list;
+};
+
+static void clipboard_file_get_cb(GtkClipboard* clipboard,
+                                  GtkSelectionData* selection,
+                                  guint info,
+                                  gpointer user_data) {
+  ClipboardFileData* data = static_cast<ClipboardFileData*>(user_data);
+  if (data == nullptr) return;
+  const gchar* payload = info == 0 ? data->uri_list : data->gnome_list;
+  const gchar* target =
+      info == 0 ? "text/uri-list" : "x-special/gnome-copied-files";
+  if (payload == nullptr) return;
+  gtk_selection_data_set(selection, gdk_atom_intern(target, FALSE), 8,
+                         reinterpret_cast<const guchar*>(payload),
+                         static_cast<gint>(strlen(payload)));
+}
+
+static void clipboard_file_clear_cb(GtkClipboard* clipboard,
+                                    gpointer user_data) {
+  ClipboardFileData* data = static_cast<ClipboardFileData*>(user_data);
+  if (data == nullptr) return;
+  g_free(data->uri_list);
+  g_free(data->gnome_list);
+  g_free(data);
+}
+
 static void clipboard_method_call_cb(FlMethodChannel* channel,
                                      FlMethodCall* method_call,
                                      gpointer user_data) {
@@ -347,6 +376,55 @@ static void clipboard_method_call_cb(FlMethodChannel* channel,
     }
     g_autoptr(FlMethodResponse) response =
         FL_METHOD_RESPONSE(fl_method_success_response_new(fl_value_new_bool(true)));
+    fl_method_call_respond(method_call, response, nullptr);
+  } else if (g_strcmp0(method, "writeFiles") == 0) {
+    bool written = false;
+    FlValue* args = fl_method_call_get_args(method_call);
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* paths_val = fl_value_lookup_string(args, "paths");
+      if (paths_val != nullptr &&
+          fl_value_get_type(paths_val) == FL_VALUE_TYPE_LIST) {
+        GString* uri_list = g_string_new(nullptr);
+        GString* gnome_list = g_string_new("copy\n");
+        gboolean any = FALSE;
+        size_t count = fl_value_get_length(paths_val);
+        for (size_t i = 0; i < count; i++) {
+          FlValue* item = fl_value_get_list_value(paths_val, i);
+          if (item == nullptr || fl_value_get_type(item) != FL_VALUE_TYPE_STRING) {
+            continue;
+          }
+          const gchar* path = fl_value_get_string(item);
+          if (path == nullptr || *path == '\0') continue;
+          gchar* uri = g_filename_to_uri(path, nullptr, nullptr);
+          if (uri == nullptr) continue;
+          g_string_append(uri_list, uri);
+          g_string_append(uri_list, "\r\n");
+          g_string_append(gnome_list, uri);
+          g_string_append(gnome_list, "\n");
+          g_free(uri);
+          any = TRUE;
+        }
+        if (any) {
+          ClipboardFileData* data = g_new0(ClipboardFileData, 1);
+          data->uri_list = g_string_free(uri_list, FALSE);
+          data->gnome_list = g_string_free(gnome_list, FALSE);
+          static const GtkTargetEntry targets[] = {
+              {(gchar*)"text/uri-list", 0, 0},
+              {(gchar*)"x-special/gnome-copied-files", 0, 1},
+          };
+          GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+          written = gtk_clipboard_set_with_data(
+              cb, targets, G_N_ELEMENTS(targets), clipboard_file_get_cb,
+              clipboard_file_clear_cb, data);
+          if (!written) clipboard_file_clear_cb(cb, data);
+        } else {
+          g_string_free(uri_list, TRUE);
+          g_string_free(gnome_list, TRUE);
+        }
+      }
+    }
+    g_autoptr(FlMethodResponse) response = FL_METHOD_RESPONSE(
+        fl_method_success_response_new(fl_value_new_bool(written)));
     fl_method_call_respond(method_call, response, nullptr);
   } else {
     g_autoptr(FlMethodResponse) response =

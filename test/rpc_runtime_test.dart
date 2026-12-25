@@ -130,6 +130,7 @@ void main() {
 
       final clip = await client.call('clipboard.getState') as Map;
       expect(clip['enabled'], isTrue);
+      expect(clip['fileClipboardEnabled'], isFalse);
       expect(clip['backend'], 'memory');
       final disabled =
           await client.call('clipboard.setEnabled', {'enabled': false}) as Map;
@@ -144,6 +145,30 @@ void main() {
       expect(settings['receiveDirectory'], receiveDir);
       expect(settings['deviceName'], runtime.deviceName);
       expect(settings['deviceType'], 4);
+      expect(settings['fileClipboardEnabled'], isFalse);
+      expect(
+        await client.call('settings.set', {
+          'key': 'fileClipboardEnabled',
+          'value': true,
+        }),
+        {'accepted': true},
+      );
+      expect(runtime.fileClipboardEnabled, isTrue);
+      expect(
+        (await client.call('settings.get') as Map)['fileClipboardEnabled'],
+        isTrue,
+      );
+      expect(
+        File('$dataDir/file-clipboard-enabled.txt').readAsStringSync(),
+        '1',
+      );
+      expect(
+        (await client.call('settings.set', {
+          'key': 'fileClipboardEnabled',
+          'value': 'yes',
+        }))['accepted'],
+        isFalse,
+      );
       expect(
         (await client.call('settings.set', {
           'key': 'deviceName',

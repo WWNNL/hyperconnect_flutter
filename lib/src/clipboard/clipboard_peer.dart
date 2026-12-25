@@ -3,12 +3,19 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
+
 import '../core/bytes.dart';
 import '../core/crypto.dart';
+import '../transfer/file_store.dart' show validName;
 
 const int clipboardPeerPort = 45654;
 const String clipboardPeerMulticast = '239.255.77.88';
 const int clipboardPeerMaxImageBytes = 32 * 1024 * 1024;
+const int clipboardPeerMaxFiles = 32;
+const int clipboardPeerMaxFileBytes = 1024 * 1024 * 1024;
+const int clipboardPeerMaxFileTotalBytes = 1024 * 1024 * 1024;
+const int clipboardPeerFileChunkBytes = 256 * 1024;
 
 /// LAN clipboard relay between HyperConnect Flutter instances on the same
 /// Xiaomi account. Text is encrypted with a key derived from the shared
@@ -19,6 +26,67 @@ class _PeerImageOffer {
   final String mime;
   final Uint8List bytes;
   _PeerImageOffer(this.fileName, this.mime, this.bytes);
+}
+
+class _PeerFileEntry {
+  final String name;
+  final String path;
+  final int size;
+  _PeerFileEntry(this.name, this.path, this.size);
+}
+
+class _PeerFileOffer {
+  final String id;
+  final String digest;
+  final List<_PeerFileEntry> files;
+  final int totalSize;
+  _PeerFileOffer({
+    required this.id,
+    required this.digest,
+    required this.files,
+    required this.totalSize,
+  });
+}
+
+class _FrameReader {
+  final StreamIterator<List<int>> _iterator;
+  final List<int> _buffer = [];
+
+  _FrameReader(Stream<List<int>> stream) : _iterator = StreamIterator(stream);
+
+  Future<Uint8List?> readFrame(Duration timeout) async {
+    while (true) {
+      if (_buffer.length >= 4) {
+        final len =
+            (_buffer[0] << 24) |
+            (_buffer[1] << 16) |
+            (_buffer[2] << 8) |
+            _buffer[3];
+        if (len < 28 || len > clipboardPeerMaxImageBytes + 1024 * 1024) {
+          return null;
+        }
+        if (_buffer.length >= 4 + len) {
+          final frame = Uint8List.fromList(_buffer.sublist(4, 4 + len));
+          _buffer.removeRange(0, 4 + len);
+          return frame;
+        }
+      }
+      bool more;
+      try {
+        more = await _iterator.moveNext().timeout(timeout);
+      } catch (_) {
+        return null;
+      }
+      if (!more) return null;
+      _buffer.addAll(_iterator.current);
+    }
+  }
+
+  Future<void> cancel() async {
+    try {
+      await _iterator.cancel();
+    } catch (_) {}
+  }
 }
 
 class _PeerRecord {
@@ -35,6 +103,9 @@ class ClipboardPeerService {
   final void Function(String text) onRemoteText;
   final void Function(String fileName, String mime, Uint8List bytes)?
   onRemoteImage;
+  final String clipboardFilesDir;
+  final bool Function()? fileSyncEnabled;
+  final Future<void> Function(List<String> paths, String digest)? onRemoteFiles;
   final Map<String, dynamic> Function()? statusProvider;
   final int port;
   RawDatagramSocket? _socket;
@@ -54,12 +125,17 @@ class ClipboardPeerService {
   int? _tcpPort;
   final Map<String, _PeerImageOffer> _imageOffers = {};
   final List<String> _imageOfferOrder = [];
+  final Map<String, _PeerFileOffer> _fileOffers = {};
+  final List<String> _fileOfferOrder = [];
 
   ClipboardPeerService({
     required List<int> key,
     required this.deviceName,
     required this.onRemoteText,
     this.onRemoteImage,
+    this.clipboardFilesDir = '',
+    this.fileSyncEnabled,
+    this.onRemoteFiles,
     this.statusProvider,
     this.port = clipboardPeerPort,
   }) : _key = Uint8List.fromList(key);
@@ -384,6 +460,40 @@ class ClipboardPeerService {
       }
       return;
     }
+    if (type == 'files') {
+      final msgId = msg['msg'];
+      final port = msg['port'];
+      final count = msg['count'];
+      final total = msg['total'];
+      final digest = msg['digest'];
+      if (msgId is! String ||
+          port is! int ||
+          count is! int ||
+          total is! int ||
+          digest is! String) {
+        return;
+      }
+      _rememberPeer(from, sourceAddress, name);
+      if (fileSyncEnabled?.call() != true ||
+          onRemoteFiles == null ||
+          clipboardFilesDir.isEmpty) {
+        return;
+      }
+      if (count < 1 || count > clipboardPeerMaxFiles) return;
+      if (port <= 0 || port > 65535) return;
+      if (total < 0 || total > clipboardPeerMaxFileTotalBytes) return;
+      if (_seen.contains(msgId)) return;
+      _remember(msgId);
+      final host = sourceAddress.isNotEmpty
+          ? sourceAddress
+          : _peers[from]?.address;
+      if (host == null || host.isEmpty) return;
+      stderr.writeln(
+        '[hyperconnect] clipboard files offer $count file(s), $total bytes from $host:$port',
+      );
+      unawaited(_fetchFiles(host, port, msgId, count, total, digest));
+      return;
+    }
     if (type != 'clip') return;
     final msgId = msg['msg'];
     final dataB64 = msg['data'];
@@ -500,6 +610,291 @@ class ClipboardPeerService {
     }
   }
 
+  static String _filesDigest(List<({String name, int size})> files) {
+    final out = StringBuffer();
+    for (final file in files) {
+      out
+        ..write(file.name)
+        ..write('\u0000')
+        ..write(file.size)
+        ..write('\n');
+    }
+    return hexLower(sha256Bytes(utf8.encode(out.toString())));
+  }
+
+  Future<String?> broadcastFiles(List<String> paths) async {
+    final tcpPort = _tcpPort;
+    if (tcpPort == null ||
+        paths.isEmpty ||
+        paths.length > clipboardPeerMaxFiles) {
+      return null;
+    }
+    final entries = <_PeerFileEntry>[];
+    var total = 0;
+    for (final path in paths) {
+      try {
+        final type = await FileSystemEntity.type(path, followLinks: false);
+        if (type != FileSystemEntityType.file) continue;
+        final stat = await File(path).stat();
+        final name = p.basename(path);
+        if (!validName(name)) continue;
+        if (stat.size < 0 || stat.size > clipboardPeerMaxFileBytes) continue;
+        if (total + stat.size > clipboardPeerMaxFileTotalBytes) continue;
+        total += stat.size;
+        entries.add(_PeerFileEntry(name, path, stat.size));
+      } catch (_) {}
+    }
+    if (entries.isEmpty) return null;
+    final digest = _filesDigest([
+      for (final entry in entries) (name: entry.name, size: entry.size),
+    ]);
+    final msgId = hexLower(randomBytes(12));
+    final offer = _PeerFileOffer(
+      id: msgId,
+      digest: digest,
+      files: entries,
+      totalSize: total,
+    );
+    _fileOffers[msgId] = offer;
+    _fileOfferOrder.add(msgId);
+    while (_fileOfferOrder.length > 8) {
+      _fileOffers.remove(_fileOfferOrder.removeAt(0));
+    }
+    final packet = {
+      'hc': 1,
+      't': 'files',
+      'from': peerId,
+      'name': deviceName,
+      'msg': msgId,
+      'port': tcpPort,
+      'count': entries.length,
+      'total': total,
+      'digest': digest,
+    };
+    _sendPacket(packet);
+    for (final delay in const [120, 700]) {
+      Timer(Duration(milliseconds: delay), () {
+        if (!_disposed) _sendPacket(packet);
+      });
+    }
+    return digest;
+  }
+
+  Future<Map<String, dynamic>?> _tcpRequest(
+    String host,
+    int port,
+    Map<String, dynamic> request,
+  ) async {
+    Socket? socket;
+    try {
+      socket = await Socket.connect(
+        host,
+        port,
+        timeout: const Duration(seconds: 5),
+      );
+      socket.add(_sealJson(request));
+      await socket.flush();
+      final frame = await _readFrame(socket);
+      if (frame == null) return null;
+      return _openJson(frame);
+    } catch (_) {
+      return null;
+    } finally {
+      try {
+        socket?.destroy();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _fetchFiles(
+    String host,
+    int port,
+    String msgId,
+    int count,
+    int total,
+    String digest,
+  ) async {
+    final targetDir = Directory(p.join(clipboardFilesDir, 'clip-$msgId'));
+    try {
+      final meta = await _tcpRequest(host, port, {
+        'hc': 1,
+        't': 'getFileList',
+        'msg': msgId,
+      });
+      if (meta == null || meta['ok'] != true) {
+        throw const FormatException('clipboard file list unavailable');
+      }
+      final rawFiles = meta['files'];
+      if (rawFiles is! List) {
+        throw const FormatException('Invalid clipboard file list');
+      }
+      final metas = <({String name, int size})>[];
+      var sum = 0;
+      for (final item in rawFiles) {
+        if (item is! Map) {
+          throw const FormatException('Invalid clipboard file entry');
+        }
+        final name = item['name'];
+        final size = item['size'];
+        if (name is! String ||
+            size is! int ||
+            size < 0 ||
+            size > clipboardPeerMaxFileBytes ||
+            !validName(name)) {
+          throw const FormatException('Invalid clipboard file entry');
+        }
+        sum += size;
+        if (sum > clipboardPeerMaxFileTotalBytes) {
+          throw const FormatException('Clipboard files exceed size limit');
+        }
+        metas.add((name: name, size: size));
+      }
+      if (metas.isEmpty ||
+          metas.length > clipboardPeerMaxFiles ||
+          metas.length != count ||
+          sum != total ||
+          _filesDigest(metas) != digest) {
+        throw const FormatException('Clipboard file offer mismatch');
+      }
+      if (fileSyncEnabled?.call() != true) return;
+      await Directory(clipboardFilesDir).create(recursive: true);
+      if (await targetDir.exists()) await targetDir.delete(recursive: true);
+      await targetDir.create(recursive: true);
+      final usedNames = <String>{};
+      final finalPaths = <String>[];
+      for (var i = 0; i < metas.length; i++) {
+        if (fileSyncEnabled?.call() != true) {
+          throw const FormatException('File clipboard sync disabled');
+        }
+        final name = _uniqueFileName(metas[i].name, usedNames);
+        final partPath = p.join(targetDir.path, '.$name.part');
+        final saved = await _downloadFile(
+          host,
+          port,
+          msgId,
+          i,
+          metas[i].size,
+          partPath,
+        );
+        if (!saved) {
+          throw FormatException(
+            'Failed to fetch clipboard file ${metas[i].name}',
+          );
+        }
+        final finalPath = p.join(targetDir.path, name);
+        await File(partPath).rename(finalPath);
+        finalPaths.add(finalPath);
+      }
+      if (fileSyncEnabled?.call() != true) {
+        throw const FormatException('File clipboard sync disabled');
+      }
+      await onRemoteFiles!(finalPaths, digest);
+      _pruneReceivedDirs(targetDir.path);
+      stderr.writeln(
+        '[hyperconnect] clipboard files received from $host: ${finalPaths.length} file(s)',
+      );
+    } catch (e) {
+      stderr.writeln(
+        '[hyperconnect] clipboard files fetch from $host failed: $e',
+      );
+      try {
+        if (await targetDir.exists()) await targetDir.delete(recursive: true);
+      } catch (_) {}
+    }
+  }
+
+  static String _uniqueFileName(String name, Set<String> used) {
+    if (used.add(name)) return name;
+    final ext = p.extension(name);
+    final stem = p.basenameWithoutExtension(name);
+    for (var i = 1; i < 10000; i++) {
+      final candidate = '$stem ($i)$ext';
+      if (validName(candidate) && used.add(candidate)) return candidate;
+    }
+    throw const FormatException('Too many duplicate clipboard filenames');
+  }
+
+  void _pruneReceivedDirs(String keepPath) {
+    try {
+      final dir = Directory(clipboardFilesDir);
+      if (!dir.existsSync()) return;
+      for (final entity in dir.listSync()) {
+        if (entity is! Directory) continue;
+        if (!p.basename(entity.path).startsWith('clip-')) continue;
+        if (p.equals(entity.path, keepPath)) continue;
+        try {
+          entity.deleteSync(recursive: true);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> _downloadFile(
+    String host,
+    int port,
+    String msgId,
+    int index,
+    int expectedSize,
+    String savePath,
+  ) async {
+    Socket? socket;
+    IOSink? out;
+    _FrameReader? reader;
+    try {
+      socket = await Socket.connect(
+        host,
+        port,
+        timeout: const Duration(seconds: 5),
+      );
+      reader = _FrameReader(socket);
+      socket.add(
+        _sealJson({'hc': 1, 't': 'getFile', 'msg': msgId, 'index': index}),
+      );
+      await socket.flush();
+      final headerRaw = await reader.readFrame(const Duration(seconds: 20));
+      final header = headerRaw == null ? null : _openJson(headerRaw);
+      if (header == null ||
+          header['ok'] != true ||
+          header['size'] != expectedSize) {
+        return false;
+      }
+      final file = File(savePath);
+      await file.parent.create(recursive: true);
+      out = file.openWrite();
+      var offset = 0;
+      while (true) {
+        final frameRaw = await reader.readFrame(const Duration(seconds: 30));
+        final frame = frameRaw == null ? null : _openJson(frameRaw);
+        if (frame == null) return false;
+        if (frame['done'] == true) break;
+        final data = frame['data'];
+        if (data is! String) return false;
+        final chunk = base64.decode(data);
+        if (chunk.isEmpty || offset + chunk.length > expectedSize) {
+          return false;
+        }
+        out.add(chunk);
+        offset += chunk.length;
+      }
+      await out.flush();
+      await out.close();
+      out = null;
+      return offset == expectedSize;
+    } catch (_) {
+      return false;
+    } finally {
+      try {
+        await reader?.cancel();
+      } catch (_) {}
+      try {
+        await out?.close();
+      } catch (_) {}
+      try {
+        socket?.destroy();
+      } catch (_) {}
+    }
+  }
+
   Future<void> _fetchImage(String host, int port, String msgId) async {
     Socket? socket;
     try {
@@ -550,22 +945,104 @@ class ClipboardPeerService {
       final frame = await _readFrame(socket);
       if (frame == null) return;
       final req = _openJson(frame);
-      if (req == null || req['hc'] != 1 || req['t'] != 'get') return;
+      if (req == null || req['hc'] != 1) return;
+      final type = req['t'];
       final msgId = req['msg'];
       if (msgId is! String) return;
-      final offer = _imageOffers[msgId];
-      if (offer == null) return;
-      final resp = _sealJson({
-        'fileName': offer.fileName,
-        'mime': offer.mime,
-        'data': base64.encode(offer.bytes),
-      });
-      socket.add(resp);
-      await socket.flush();
+      if (type == 'get') {
+        final offer = _imageOffers[msgId];
+        if (offer == null) return;
+        final resp = _sealJson({
+          'fileName': offer.fileName,
+          'mime': offer.mime,
+          'data': base64.encode(offer.bytes),
+        });
+        socket.add(resp);
+        await socket.flush();
+        return;
+      }
+      if (type == 'getFileList') {
+        final offer = _fileOffers[msgId];
+        if (offer == null) {
+          socket.add(_sealJson({'ok': false}));
+          await socket.flush();
+          return;
+        }
+        socket.add(
+          _sealJson({
+            'ok': true,
+            'files': [
+              for (final entry in offer.files)
+                {'name': entry.name, 'size': entry.size},
+            ],
+            'total': offer.totalSize,
+            'digest': offer.digest,
+          }),
+        );
+        await socket.flush();
+        return;
+      }
+      if (type == 'getFile') {
+        final index = req['index'];
+        final offer = _fileOffers[msgId];
+        if (offer == null ||
+            index is! int ||
+            index < 0 ||
+            index >= offer.files.length) {
+          socket.add(_sealJson({'ok': false}));
+          await socket.flush();
+          return;
+        }
+        await _sendFileOverSocket(socket, offer.files[index]);
+      }
     } catch (_) {
     } finally {
       try {
         socket.destroy();
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _sendFileOverSocket(Socket socket, _PeerFileEntry entry) async {
+    RandomAccessFile? raf;
+    try {
+      final type = await FileSystemEntity.type(entry.path, followLinks: false);
+      if (type != FileSystemEntityType.file) {
+        socket.add(_sealJson({'ok': false}));
+        await socket.flush();
+        return;
+      }
+      final stat = await File(entry.path).stat();
+      if (stat.size != entry.size) {
+        socket.add(_sealJson({'ok': false}));
+        await socket.flush();
+        return;
+      }
+      raf = await File(entry.path).open(mode: FileMode.read);
+      socket.add(_sealJson({'ok': true, 'size': entry.size}));
+      await socket.flush();
+      var offset = 0;
+      while (offset < entry.size) {
+        final remaining = entry.size - offset;
+        final want = remaining > clipboardPeerFileChunkBytes
+            ? clipboardPeerFileChunkBytes
+            : remaining;
+        final chunk = await raf.read(want);
+        if (chunk.isEmpty) {
+          socket.add(_sealJson({'ok': false, 'error': 'file changed'}));
+          await socket.flush();
+          return;
+        }
+        socket.add(_sealJson({'data': base64.encode(chunk), 'offset': offset}));
+        await socket.flush();
+        offset += chunk.length;
+      }
+      socket.add(_sealJson({'done': true, 'size': offset}));
+      await socket.flush();
+    } catch (_) {
+    } finally {
+      try {
+        await raf?.close();
       } catch (_) {}
     }
   }

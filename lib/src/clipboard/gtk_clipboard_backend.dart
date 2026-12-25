@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -120,5 +121,25 @@ class GtkClipboardBackend implements ClipboardBackend {
       return;
     }
     throw UnsupportedError('unsupported image format');
+  }
+
+  @override
+  Future<void> writeFiles(List<String> paths) async {
+    if (paths.isEmpty) throw ArgumentError('No files to write');
+    try {
+      final ok = await _channel.invokeMethod<bool>('writeFiles', {
+        'paths': paths,
+      });
+      if (ok == true) return;
+    } catch (_) {}
+    // Fallback for sessions where the GTK channel cannot own the clipboard.
+    try {
+      final uris = paths.map((path) => Uri.file(path).toString()).join('\r\n');
+      final proc = await Process.start('wl-copy', ['--type', 'text/uri-list']);
+      proc.stdin.add(utf8.encode('$uris\r\n'));
+      await proc.stdin.close();
+      if (await proc.exitCode == 0) return;
+    } catch (_) {}
+    throw StateError('GTK clipboard file write failed');
   }
 }

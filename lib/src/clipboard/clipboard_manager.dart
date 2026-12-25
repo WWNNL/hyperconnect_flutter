@@ -150,4 +150,20 @@ class ClipboardManager {
       _writing = false;
     }
   }
+
+  Future<int> writeRemoteFiles(List<String> paths) async {
+    _writing = true;
+    try {
+      await backend.writeFiles(paths);
+      final result = await backend.read();
+      final effective = result.files != null && result.files!.isNotEmpty
+          ? result.files!
+          : paths;
+      _lastDigest = _hash(3, utf8.encode(effective.join('\n')));
+      changeSeq++;
+      return changeSeq;
+    } finally {
+      _writing = false;
+    }
+  }
 }

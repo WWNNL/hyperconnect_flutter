@@ -564,8 +564,6 @@ class SessionManager {
         onPhoneClipboardText?.call(text);
       case SessionClipboardReceived(:final bytes):
         emit('clipboard.stateChanged', {'event': 'received', 'bytes': bytes});
-      case SessionClipboardImageOffered():
-        emit('clipboard.stateChanged', {'event': 'imageOffered'});
     }
   }
 

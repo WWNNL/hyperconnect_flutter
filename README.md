@@ -16,7 +16,7 @@ Rust 守护进程 `mi-continuity-linux` 的部分核心能力，协议常量、�
 | 账号与设备证书 | 小米账号 `passToken → miconnect serviceToken` 登录、**扫码登录**（`longPolling/loginUrl` 获取二维码 → 长轮询扫码确认 → `passToken`/`ssecurity`/`location` → STS `clientSign` 换取 `serviceToken` → 自动申请证书）、加密 API 请求（AES-256-GCM + SHA-256 签名）、P-256 设备密钥/CSR 生成、`lv2-cert.pem` / `device-cert.pem` 证书申请、**刷新证书**（优先用已保存的 `pass-token.txt` 重新登录；无 passToken 的扫码缓存会话则复用缓存 `serviceToken/ssecurity` 重新签发证书）、会话缓存与原子持久化（0600） |
 | 局域网设备发现 | 手写 DNS/mDNS 编解码（压缩指针、PTR/SRV/TXT/A、单题 QDCOUNT=1、QU 0x8001 单播探测）、`_lyra-mdns._udp` AppData 解析、多网卡过滤（loopback / 169.254/16 / 198.18/15 / TUN）、20s TTL、`last-endpoints.json` 缓存与回退 |
 | 小米互传 | `miLyraShareTransfer` 完整链路：Lyra 握手后的 file channel 协商、Express/SDK TLV 帧、manifest/accept/stream offer/stream begin/result/completion、KCP 事件通道（conv 0x12345678）、独立 TCP 数据通道（AES-128-GCM 记录 + TLV footer）、流式落盘（临时文件 + 缓冲写入 + hardlink 原子发布 + 重名处理）、PC→手机发送与**手机→PC 文件/视频自动接收**（保存到接收目录，支持 MP4/MOV/MKV/WebM/AVI 等常见视频格式）、双向进度/取消/拒绝状态机；**OpenSSL libcrypto 原生 AES-GCM（FFI，Windows/macOS 自动探测，缺失时回退表驱动纯 Dart AES-GCM）+ 128KB 分片**（替代 pointycastle 约 1MB/s 的慢速 GCM；Linux 实测数 GB/s） |
-| 跨设备剪贴板 | `message_center` 文本/文件公告编解码（≤3072 字节文本、图片/文件公告、序列号 1..127 轮转）、`clipboard_files` Offer（元数据/文件请求响应、图片快照、指纹复检、16KiB 分块）、350ms 轮询、摘要去重、回环抑制；支持文本、RGBA 图片（PNG 编码）、X11 文件 URI 列表；**KDE Wayland 通过 Klipper D-Bus (`org.kde.klipper.klipper`) 读写剪贴板**，避免后台 GTK/XWayland 读到旧内容或无法写入；**PC↔PC 剪贴板同步**：同一小米账号下的多个桌面实例通过 LAN（UDP 45654 广播/组播 + 随机端口 TCP）直接互传文本与图片（PNG/JPG/GIF/SVG/WebP/BMP，≤32MiB），AES-256-GCM 密钥由账号 `lv2-cert.pem` 派生；支持从文件管理器复制图片文件（Windows CF_HDROP、macOS file URL、Linux text/uri-list）按原始格式同步，接收端写入系统剪贴板 |
+| 跨设备剪贴板 | `message_center` 文本公告编解码（≤3072 字节文本、序列号 1..127 轮转）、350ms 轮询、摘要去重、回环抑制；电脑→手机仅同步文本，手机→电脑仅内联文本；**KDE Wayland 通过 Klipper D-Bus (`org.kde.klipper.klipper`) 读写剪贴板**，避免后台 GTK/XWayland 读到旧内容或无法写入；**PC↔PC 剪贴板同步**：同一小米账号下的多个桌面实例通过 LAN（UDP 45654 广播/组播 + 随机端口 TCP）直接互传文本与图片（PNG/JPG/GIF/SVG/WebP/BMP，≤32MiB），AES-256-GCM 密钥由账号 `lv2-cert.pem` 派生；支持从文件管理器复制图片文件（Windows CF_HDROP、macOS file URL、Linux text/uri-list）按原始格式同步，接收端写入系统剪贴板；设置中可开启「PC↔PC 文件剪贴板同步」（默认关闭），复制普通文件后经加密 TCP 传至其他 PC 并缓存到数据目录 `clipboard-files/`，在文件管理器直接粘贴（Windows CF_HDROP / macOS file URL / Linux text/uri-list，单次最多 32 个文件、总计 1GiB） |
 | 自定义设备名称 | 界面「设备名称」或 RPC `settings.set {key:"deviceName"}` 修改并持久化到数据目录 `device-name.txt`（0600）；修改后重启会话并重新广播，使手机/其他 PC 立即看到新名称；未设置时回退 `HYPERCONNECT_DEVICE_NAME` / 主机名 |
 | 接收进度条 | 手机→PC 文件/视频接收过程通过 `transfer.progress` / `transfer.getStatus` 暴露进度、当前字节、总字节、文件名与保存目录，界面显示独立接收进度卡，完成后提示保存路径 |
 | 断连检测与状态细分 | Lyra 20s 认证超时、4s KCP ping、10s 无活动/6s 未确认断连、mDNS 20s TTL、会话 2s→20s 指数退避、设备列表按 id 去重排序、`connectionState` / `statusLabel` / capabilities |
@@ -40,7 +40,7 @@ hyperconnect_flutter/
 │     │                               # session_manager, udp
 │     ├─ transfer/                    # file_protocol, file_store, file_transport, file_stream,
 │     │                               # file_channel(FileReceiver), file_offer, share_queue, share_sender
-│     ├─ clipboard/                   # message_center, clipboard_files, clipboard_manager,
+│     ├─ clipboard/                   # message_center, clipboard_manager,
 │     │                               # clipboard_backend(Memory/Process), gtk_clipboard_backend
 │     ├─ devices/                     # device_registry.dart
 │     └─ rpc/                         # rpc_server, rpc_router, rpc_client
@@ -78,12 +78,12 @@ hyperconnect_flutter/
 | `transfer.send` | `{deviceId,filePaths:[string]}` | `{accepted:true,operationId:"ft-linux-<ms>-<seq>"}` |
 | `transfer.cancel` | `{operationId?}` | `{accepted:bool,operationId?,reason?}` |
 | `transfer.getStatus` | — | `{running:false,status:"idle",progress:0}` 或 `{running:true,...TransferUpdate}`（含 direction/currentSize/totalSize/fileName/savePath） |
-| `clipboard.getState` | — | `{enabled,backend,changeSeq,lastEvent}` |
+| `clipboard.getState` | — | `{enabled,fileClipboardEnabled,backend,changeSeq,lastEvent}` |
 | `clipboard.readLocal` | — | `{text,files,hasImage,backend}`（读取当前本机剪贴板，用于诊断） |
 | `clipboard.writeLocal` | `{text}` | `{accepted:true}` |
 | `clipboard.setEnabled` | `{enabled:bool}` | clipboardState |
-| `settings.get` | — | `{deviceName,receiveDirectory,mitalkId,clipboardEnabled,dataDir}` |
-| `settings.set` | `{key,value}` | `{accepted:bool,reason?,deviceName?}`；支持 `deviceName`、`receiveDirectory`/`downloadPath`、`mitalkId`、`clipboardEnabled` |
+| `settings.get` | — | `{deviceName,receiveDirectory,mitalkId,clipboardEnabled,fileClipboardEnabled,dataDir}` |
+| `settings.set` | `{key,value}` | `{accepted:bool,reason?,deviceName?}`；支持 `deviceName`、`receiveDirectory`/`downloadPath`、`mitalkId`、`clipboardEnabled`、`fileClipboardEnabled` |
 
 `Device` 字段：`id, name, type(phone/pad/pc), addr, online, selected, sameAccount, interconnectEligible, connectionState(connected/offline), statusLabel, modelCode, modelName, marketName, capabilities{fileTransfer,clipboard}`。
 
@@ -130,7 +130,7 @@ flutter build macos --release
 
 产物：`build/macos/Build/Products/Release/hyperconnect_flutter.app`。
 
-macOS 剪贴板支持文本（`pbpaste`/`pbcopy`）与图片（`osascript` JXA 读取 NSPasteboard 的 PNG/TIFF 并转 PNG，电脑→手机图片同步复用 universalClipboard Offer 通道）。
+macOS 剪贴板支持文本（`pbpaste`/`pbcopy`）与图片（`osascript` JXA 读取 NSPasteboard 的 PNG/TIFF 并转 PNG，用于 PC↔PC 图片同步）。
 GitHub Actions 工作流 `.github/workflows/desktop-build.yml` 会在推送 `main` 或手动触发时同时构建 **Linux / Windows / macOS** 三个平台，并在 Actions 页面提供每个平台的**便携版**和**安装版**下载；推送 `v*` 版本标签时还会自动创建 GitHub Release，并附带 `update.json` 与 `SHA256SUMS`：
 
 ```bash
@@ -184,7 +184,7 @@ Windows 适配内容：
 - 路径：数据目录使用 `%LOCALAPPDATA%\hyperconnect-continuity`，接收目录 `%USERPROFILE%\Downloads\HyperConnect`
 - 文件落盘：`CreateHardLinkW` 实现原子不覆盖发布；跳过 POSIX `chmod`
 - 网络：mDNS / LAN 剪贴板同步在 Windows 上禁用 `reusePort` 并回退绑定；网卡枚举回退 `NetworkInterface.list`
-- 当前 Windows/macOS/Linux 剪贴板后端均支持文本与图片（电脑→手机、PC↔PC：PNG/JPG/GIF/SVG 等）；手机→电脑图片/文件仍未实现；PC↔PC 图片优先按原始文件字节同步，接收端 Windows/macOS 会按目标平台写入剪贴板（SVG 在 Linux 走 wl-copy `image/svg+xml`，Windows 写临时文件 CF_HDROP + SVG 格式，macOS 写 `public.svg-image`）
+- 当前 Windows/macOS/Linux 剪贴板后端均支持文本与图片（PC↔PC：PNG/JPG/GIF/SVG 等），电脑→手机仅同步文本；手机→电脑图片/文件仍未实现；PC↔PC 图片优先按原始文件字节同步，接收端 Windows/macOS 会按目标平台写入剪贴板（SVG 在 Linux 走 wl-copy `image/svg+xml`，Windows 写临时文件 CF_HDROP + SVG 格式，macOS 写 `public.svg-image`）
 
 > 本 Linux 开发机无法实际编译/运行 Windows 产物，`windows/` runner 与 Windows 专用代码仅通过 `flutter analyze` 与 Linux 测试验证；首次在 Windows 上构建若遇到环境/API 报错，可发我编译输出继续修。
 
@@ -195,6 +195,7 @@ Windows 适配内容：
 所有运行本应用的 PC 只要登录**同一个小米账号**即可自动同步剪贴板文本（无需额外配置）：
 
 - 任一 PC 复制文本 → 本机手机链路发送给手机 + LAN 广播给其他 PC；
+- 复制普通文件：在设置中开启「PC↔PC 文件剪贴板同步」（默认关闭）后，A 电脑 Ctrl+C 复制文件，同样开启该选项的 B 电脑在文件管理器中 Ctrl+V 即可粘贴；文件通过加密 TCP 传输并缓存在 B 数据目录的 `clipboard-files/` 下，图片文件在开启文件同步时按文件同步，关闭时仍按图片剪贴板同步；
 - 手机复制文本 → 本机接收后写入手机同步并广播给其他 PC；
 - 其他 PC 收到后只更新本机剪贴板，不再回环广播；
 - LAN 传输使用 UDP 45654（同时发送广播、239.255.77.88 组播，并定期发送 hello 发现彼此后改用单播兜底），载荷用 `lv2-cert.pem` 派生的 AES-256-GCM 密钥加密；如防火墙拦截需要放行 UDP 45654 及临时 TCP 端口；
@@ -267,7 +268,7 @@ flutter test
 - `test/lyra_core_test.dart`：协商传输（分片重排/重传/ping）、KCP 回环（分片/重传/多消息）
 - `test/handshake_test.dart`：sync 请求结构、networking probe 设备/服务、完整 ECDH+证书+Finished 握手与会话密钥派生
 - `test/transfer_test.dart`：SDK 帧 hex 向量、bulk 加解密、流 offer/manifest、文件落盘安全/冲突、TCP 记录加解密
-- `test/clipboard_test.dart`：message_center 文本/公告、Offer 请求响应、去重/图片 PNG/文件 URI 解析
+- `test/clipboard_test.dart`：message_center 文本公告、去重/图片 PNG/文件 URI 解析
 - `test/clipboard_peer_test.dart`：两个 AppRuntime 实例之间通过 LAN 对等同步双向文本，以及 jpg / svg / gif 图片文件同步
 - `test/file_channel_test.dart`：通道控制帧、PortBinding 校验、通道凭证签名、FileReceiver 完整接收 manifest→stream→视频落盘流程（含 TCP 立即关闭时缓冲数据不丢失）、视频 MIME 识别
 - `test/devices_test.dart`：设备列表排序去重、选中、状态标签、能力字段与离线 presence
@@ -287,6 +288,7 @@ C++ runner 仅按 Flutter Linux Embedding API 编写并人工核对签名）。�
 - RPC 为自定义精简接口，不兼容原版 Electron 客户端协议。
 - 扫码登录协议为社区逆向的 `longPolling/loginUrl` 流程（未签名的 `sid=miconnect` 请求，实测取码接口可用）；若小米侧策略调整可能失效，仍保留 `userId/passToken` 手动同步作为备份方式。
 - 手机→电脑剪贴板仅处理内联文本（≤3072 字节）；手机→电脑文件/视频通过小米互传接收并保存到接收目录；超长文本被忽略。
+- 电脑→手机剪贴板仅同步文本；PC↔PC 文本与图片始终同步，普通文件剪贴板同步默认关闭，可在设置中开启（最多 32 个普通文件、总计 1GiB，不支持文件夹）。
 - 文件传输无断点续传；接收端取消未接入；发送端 60s 活动超时 / 600s 接受超时；接收端 60s 空闲超时。
 - Dart `RawDatagramSocket.multicastInterface` 当前未实现，多网卡环境下组播发送默认走系统路由（组播加入仍按网卡执行）；
   如遇多网卡发送问题需要改用 FFI `setsockopt` 或按网卡拆 socket。
