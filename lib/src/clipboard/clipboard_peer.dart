@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import '../core/bytes.dart';
 import '../core/crypto.dart';
 import '../transfer/file_store.dart' show validName;
+import '../core/app_logger.dart';
 
 const int clipboardPeerPort = 45654;
 const String clipboardPeerMulticast = '239.255.77.88';
@@ -305,12 +306,12 @@ class ClipboardPeerService {
         },
         onError: (Object e) {
           if (!_disposed) {
-            stderr.writeln('[hyperconnect] clipboard peer socket error: $e');
+            logLine('[hyperconnect] clipboard peer socket error: $e');
           }
         },
         onDone: () {
           if (!_disposed) {
-            stderr.writeln('[hyperconnect] clipboard peer socket closed');
+            logLine('[hyperconnect] clipboard peer socket closed');
           }
         },
       );
@@ -345,7 +346,7 @@ class ClipboardPeerService {
       } catch (e) {
         if (!_loggedSendError) {
           _loggedSendError = true;
-          stderr.writeln(
+          logLine(
             '[hyperconnect] clipboard peer send to ${target.address} failed: $e',
           );
         }
@@ -444,7 +445,7 @@ class ClipboardPeerService {
           _lastPeerStatus.remove(oldestId);
         }
       }
-      stderr.writeln(
+      logLine(
         '[hyperconnect] clipboard peer discovered: ${safeName.isEmpty ? id : safeName} @ $address',
       );
       return true;
@@ -453,7 +454,7 @@ class ClipboardPeerService {
     if (address.isNotEmpty && existing.address != address) {
       existing.address = address;
       changed = true;
-      stderr.writeln(
+      logLine(
         '[hyperconnect] clipboard peer moved: ${existing.name.isEmpty ? id : existing.name} -> $address',
       );
     }
@@ -531,7 +532,7 @@ class ClipboardPeerService {
         if (_peerDisplayInfoChanged(previousInfo, infoJson)) {
           _notifyPeersChanged();
         }
-        stderr.writeln(
+        logLine(
           '[hyperconnect] clipboard peer status ${name ?? from} @ $sourceAddress: $infoJson',
         );
       }
@@ -539,7 +540,7 @@ class ClipboardPeerService {
     }
     if (type == 'ack') {
       if (_rememberPeer(from, sourceAddress, name)) _notifyPeersChanged();
-      stderr.writeln(
+      logLine(
         '[hyperconnect] clipboard peer ack ${msg['kind']} from $sourceAddress',
       );
       return;
@@ -555,7 +556,7 @@ class ClipboardPeerService {
           ? sourceAddress
           : _peers[from]?.address;
       if (host != null && host.isNotEmpty) {
-        stderr.writeln(
+        logLine(
           '[hyperconnect] clipboard image offer ${msg['fileName']} from $host:$port',
         );
         unawaited(_fetchImage(host, port, msgId));
@@ -590,7 +591,7 @@ class ClipboardPeerService {
           ? sourceAddress
           : _peers[from]?.address;
       if (host == null || host.isEmpty) return;
-      stderr.writeln(
+      logLine(
         '[hyperconnect] clipboard files offer $count file(s), $total bytes from $host:$port',
       );
       unawaited(_fetchFiles(host, port, msgId, count, total, digest));
@@ -624,7 +625,7 @@ class ClipboardPeerService {
     } catch (_) {
       // Wrong account key or malformed packet: log once per peer and ignore.
       if (_loggedDecryptErrors.add(from)) {
-        stderr.writeln(
+        logLine(
           '[hyperconnect] clipboard text packet from $sourceAddress could not be decrypted',
         );
       }
@@ -915,13 +916,11 @@ class ClipboardPeerService {
       }
       await onRemoteFiles!(finalPaths, digest);
       _pruneReceivedDirs(targetDir.path);
-      stderr.writeln(
+      logLine(
         '[hyperconnect] clipboard files received from $host: ${finalPaths.length} file(s)',
       );
     } catch (e) {
-      stderr.writeln(
-        '[hyperconnect] clipboard files fetch from $host failed: $e',
-      );
+      logLine('[hyperconnect] clipboard files fetch from $host failed: $e');
       try {
         if (await targetDir.exists()) await targetDir.delete(recursive: true);
       } catch (_) {}
@@ -1032,7 +1031,7 @@ class ClipboardPeerService {
       if (frame == null) return;
       final resp = _openJson(frame);
       if (resp == null) {
-        stderr.writeln(
+        logLine(
           '[hyperconnect] clipboard image response from $host:$port could not be decrypted',
         );
         return;
@@ -1053,7 +1052,7 @@ class ClipboardPeerService {
         'kind': 'image',
       }, host);
     } catch (e) {
-      stderr.writeln(
+      logLine(
         '[hyperconnect] clipboard image fetch from $host:$port failed: $e',
       );
     } finally {

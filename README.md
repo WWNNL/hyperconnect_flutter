@@ -14,13 +14,14 @@ Rust 守护进程 `mi-continuity-linux` 的部分核心能力，协议常量、�
 | 模块 | 说明 |
 |---|---|
 | 账号与设备证书 | 小米账号 `passToken → miconnect serviceToken` 登录、**扫码登录**（`longPolling/loginUrl` 获取二维码 → 长轮询扫码确认 → `passToken`/`ssecurity`/`location` → STS `clientSign` 换取 `serviceToken` → 自动申请证书）、加密 API 请求（AES-256-GCM + SHA-256 签名）、P-256 设备密钥/CSR 生成、`lv2-cert.pem` / `device-cert.pem` 证书申请、**刷新证书**（优先用已保存的 `pass-token.txt` 重新登录；无 passToken 的扫码缓存会话则复用缓存 `serviceToken/ssecurity` 重新签发证书）、会话缓存与原子持久化（0600） |
-| 局域网设备发现 | 手写 DNS/mDNS 编解码（压缩指针、PTR/SRV/TXT/A、单题 QDCOUNT=1、QU 0x8001 单播探测）、`_lyra-mdns._udp` AppData 解析、多网卡过滤（loopback / 169.254/16 / 198.18/15 / TUN）、20s TTL、`last-endpoints.json` 缓存与回退 |
+| 局域网设备发现 | 手写 DNS/mDNS 编解码（压缩指针、PTR/SRV/TXT/A、单题 QDCOUNT=1、QU 0x8001 单播探测）、`_lyra-mdns._udp` AppData 解析、多网卡过滤（loopback / 169.254/16 / 198.18/15 / TUN）、按网卡独立 UDP socket 组播（绕过 Dart 未实现的 multicastInterface）+ 每 10s 对每个可用网卡所在 /24 子网做 QU 单播主动扫描（手动刷新立即重扫）、20s TTL、`last-endpoints.json` 缓存与回退 |
 | 小米互传 | `miLyraShareTransfer` 完整链路：Lyra 握手后的 file channel 协商、Express/SDK TLV 帧、manifest/accept/stream offer/stream begin/result/completion、KCP 事件通道（conv 0x12345678）、独立 TCP 数据通道（AES-128-GCM 记录 + TLV footer）、流式落盘（临时文件 + 缓冲写入 + hardlink 原子发布 + 重名处理）、PC→手机发送与**手机→PC 文件/视频自动接收**（保存到接收目录，支持 MP4/MOV/MKV/WebM/AVI 等常见视频格式）、双向进度/取消/拒绝状态机；**OpenSSL libcrypto 原生 AES-GCM（FFI，Windows/macOS 自动探测，缺失时回退表驱动纯 Dart AES-GCM）+ 128KB 分片**（替代 pointycastle 约 1MB/s 的慢速 GCM；Linux 实测数 GB/s） |
 | 跨设备剪贴板 | `message_center` 文本公告编解码（≤3072 字节文本、序列号 1..127 轮转）、350ms 轮询、摘要去重、回环抑制；电脑→手机仅同步文本，手机→电脑仅内联文本；**KDE Wayland 通过 Klipper D-Bus (`org.kde.klipper.klipper`) 读写剪贴板**，避免后台 GTK/XWayland 读到旧内容或无法写入；**PC↔PC 剪贴板同步**：同一小米账号下的多个桌面实例通过 LAN（UDP 45654 广播/组播 + 随机端口 TCP）直接互传文本与图片（PNG/JPG/GIF/SVG/WebP/BMP，≤32MiB），AES-256-GCM 密钥由账号 `lv2-cert.pem` 派生；支持从文件管理器复制图片文件（Windows CF_HDROP、macOS file URL、Linux text/uri-list）按原始格式同步，接收端写入系统剪贴板；设置中可开启「PC间文件剪贴板同步」（默认关闭），复制普通文件后经加密 TCP 传至其他 PC 并缓存到数据目录 `clipboard-files/`，在文件管理器直接粘贴（Windows CF_HDROP / macOS file URL / Linux text/uri-list，单次最多 32 个文件、总计 1GiB） |
 | 自定义设备名称 | 界面「设备名称」或 RPC `settings.set {key:"deviceName"}` 修改并持久化到数据目录 `device-name.txt`（0600）；修改后重启会话并重新广播，使手机/其他 PC 立即看到新名称；未设置时回退 `HYPERCONNECT_DEVICE_NAME` / 主机名 |
 | 接收进度条 | 手机→PC 文件/视频接收过程通过 `transfer.progress` / `transfer.getStatus` 暴露进度、当前字节、总字节、文件名与保存目录，界面显示独立接收进度卡，完成后提示保存路径 |
 | 断连检测与状态细分 | Lyra 20s 认证超时、4s KCP ping、10s 无活动/6s 未确认断连、mDNS 20s TTL、会话 2s→20s 指数退避、设备列表按 id 去重排序、`connectionState` / `statusLabel` / capabilities |
 | RPC 接口面 | Unix Socket JSON-RPC 2.0（4 字节大端长度帧，16MiB 上限，0600 权限，多客户端，事件广播）：账号、设备、互传、剪贴板、设置与系统状态 |
+| 日志系统 | 应用运行日志与未捕获异常/Flutter 崩溃堆栈写入工作目录 `logs/`（不可写时回退数据目录 `logs/`，可用 `HYPERCONNECT_LOG_DIR` 覆盖）：`hyperconnect.log` 与 `crash.log`，启动时自动轮转；诊断信息弹窗显示日志目录 |
 
 **不包含**（范围外）：投屏/屏幕镜像、ADB 无线调试配对、云服务/小爱/米家界面、原版 Electron 客户端契约兼容。
 

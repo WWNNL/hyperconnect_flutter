@@ -10,6 +10,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart' as wm;
 
 import 'src/core/private_store.dart';
+import 'src/core/app_logger.dart';
 
 enum CloseChoice { tray, exit }
 
@@ -86,7 +87,7 @@ class DesktopShell {
         );
       }
     } catch (e) {
-      stderr.writeln('[hyperconnect] save close preference failed: $e');
+      logLine('[hyperconnect] save close preference failed: $e');
     }
   }
 
@@ -121,7 +122,7 @@ class DesktopShell {
       );
       tray.setVisible(true);
     } catch (e) {
-      stderr.writeln('[hyperconnect] tray init failed: $e');
+      logLine('[hyperconnect] tray init failed: $e');
     }
   }
 
@@ -219,7 +220,7 @@ class DesktopShell {
     try {
       choice = await askClose();
     } catch (e) {
-      stderr.writeln('[hyperconnect] close dialog failed: $e');
+      logLine('[hyperconnect] close dialog failed: $e');
       choice = null;
     } finally {
       _askingClose = false;

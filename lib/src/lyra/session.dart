@@ -21,6 +21,7 @@ import '../discovery/interfaces.dart' show resolveLocalIpForTarget;
 import 'negotiation_transport.dart';
 import 'networking.dart';
 import 'udp.dart';
+import '../core/app_logger.dart';
 
 class SessionConfig {
   final String dataDir;
@@ -357,14 +358,12 @@ class LyraSession {
           if (op != null) {
             _incomingOpId = null;
             onEvent(SessionIncomingCompleted(op, saved));
-            stderr.writeln(
-              '[hyperconnect] incoming file completed: $saved file(s)',
-            );
+            logLine('[hyperconnect] incoming file completed: $saved file(s)');
           }
         }
       } catch (e) {
         final completed = probe.completed();
-        stderr.writeln(
+        logLine(
           '[hyperconnect] incoming file probe failed (completed=$completed): $e',
         );
         _portProbe = null;
@@ -681,7 +680,7 @@ class LyraSession {
         ),
       );
       _networkReady = true;
-      stderr.writeln(
+      logLine(
         '[hyperconnect] session ${target.toString()} network ready (deviceName=${config.deviceName}, deviceType=${config.deviceType})',
       );
       onEvent(const SessionConnected());
@@ -737,7 +736,7 @@ class LyraSession {
   }
 
   Future<void> _handleModulePayload(Uint8List message, List<int> key) async {
-    stderr.writeln(
+    logLine(
       '[hyperconnect] rx frame kind=0x${message[0].toRadixString(16)} len=${message.length} head=${message.sublist(4, 8).toList()}',
     );
     if (message[0] == 0x21) {
@@ -840,13 +839,13 @@ class LyraSession {
     }
     final ev = parseClipboardEvent(plaintext);
     if (ev == null) {
-      stderr.writeln(
+      logLine(
         '[hyperconnect] rx networking plaintext (${plaintext.length} bytes) not clipboard/peer: ${plaintext.length > 48 ? plaintext.sublist(0, 48).toList() : plaintext.toList()}',
       );
     }
     if (ev is ClipboardTextEvent) {
       if (_lastText != ev.text) {
-        stderr.writeln(
+        logLine(
           '[hyperconnect] phone clipboard -> pc (${utf8.encode(ev.text).length} bytes)',
         );
         _lastText = ev.text;
@@ -868,12 +867,12 @@ class LyraSession {
         final payload = clipboardTextPayload(text, _sequence);
         if (payload != null) {
           transport.sendBody(encryptedPayload(key, payload));
-          stderr.writeln(
+          logLine(
             '[hyperconnect] clipboard -> phone (${utf8.encode(text).length} bytes, seq=$_sequence)',
           );
           onEvent(SessionClipboardSent(utf8.encode(text).length));
         } else {
-          stderr.writeln(
+          logLine(
             '[hyperconnect] clipboard text skipped (empty or >3072 bytes)',
           );
         }

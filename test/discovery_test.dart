@@ -227,6 +227,58 @@ void main() {
     await browser.stop();
   });
 
+  test('subnet scan probes every /24 host on all interfaces', () async {
+    final transport = FakeTransport();
+    var clock = DateTime(2026, 1, 1, 12);
+    final browser = MdnsBrowser(
+      transport: transport,
+      interfaceProvider: () async => [
+        LanInterface('eth0', InternetAddress('192.168.1.10'), null),
+        LanInterface('wlan0', InternetAddress('192.168.2.20'), null),
+      ],
+      now: () => clock,
+      subnetScanInterval: const Duration(seconds: 10),
+    );
+    await browser.sendQuery(scanSubnets: true);
+    final dests = transport.sent.map((s) => s.dest).toSet();
+    expect(dests, contains('192.168.1.1'));
+    expect(dests, contains('192.168.1.254'));
+    expect(dests, contains('192.168.2.1'));
+    expect(dests, contains('192.168.2.254'));
+    expect(dests, isNot(contains('192.168.1.10')));
+    expect(dests, isNot(contains('192.168.2.20')));
+    final probes = transport.sent.where(
+      (s) => s.dest.startsWith('192.168.1.') || s.dest.startsWith('192.168.2.'),
+    );
+    expect(
+      probes.every(
+        (s) =>
+            s.port == 5353 &&
+            s.data.sublist(s.data.length - 2).join(',') == '128,1',
+      ),
+      isTrue,
+    );
+
+    // Rate-limited within subnetScanInterval.
+    transport.sent.clear();
+    await browser.sendQuery(scanSubnets: true);
+    expect(
+      transport.sent.where((s) => s.dest.startsWith('192.168.1.')),
+      isEmpty,
+    );
+    expect(
+      transport.sent.where((s) => s.dest.startsWith('192.168.2.')),
+      isEmpty,
+    );
+
+    // Re-scans after the interval elapses.
+    clock = clock.add(const Duration(seconds: 11));
+    await browser.sendQuery(scanSubnets: true);
+    expect(transport.sent.any((s) => s.dest == '192.168.1.1'), isTrue);
+    expect(transport.sent.any((s) => s.dest == '192.168.2.254'), isTrue);
+    await browser.stop();
+  });
+
   test('endpoint cache persists and builds fallback targets', () async {
     final dir = await Directory.systemTemp.createTemp('hc-cache-');
     try {

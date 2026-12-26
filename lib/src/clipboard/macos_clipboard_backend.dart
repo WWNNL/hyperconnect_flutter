@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 import 'clipboard_backend.dart';
+import '../core/app_logger.dart';
 
 /// macOS clipboard backend using the built-in pbpaste / pbcopy commands.
 class MacClipboardBackend implements ClipboardBackend {
@@ -53,9 +54,7 @@ class MacClipboardBackend implements ClipboardBackend {
       try {
         process.kill(ProcessSignal.sigkill);
       } catch (_) {}
-      stderr.writeln(
-        '[hyperconnect] macOS clipboard command timed out: $executable',
-      );
+      logLine('[hyperconnect] macOS clipboard command timed out: $executable');
       return null;
     } catch (_) {
       try {
@@ -306,7 +305,7 @@ try {
     ], timeout: const Duration(seconds: 5));
     final out = r?.stdout.trim() ?? '';
     if (r == null || r.exitCode != 0 || !out.contains('"ok":true')) {
-      stderr.writeln(
+      logLine(
         '[hyperconnect] macOS pasteboard JXA write failed: exit=${r?.exitCode} out=$out err=${r?.stderr}',
       );
       return false;
@@ -372,7 +371,7 @@ try {
         // Legacy fallback for older macOS versions.
         ok = await _runSetPasteboardAppleScript(pngPath, 'PNGf');
         if (!ok) {
-          stderr.writeln(
+          logLine(
             '[hyperconnect] macOS pasteboard AppleScript fallback failed',
           );
         }

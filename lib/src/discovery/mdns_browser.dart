@@ -209,10 +209,12 @@ class MdnsBrowser {
 
   final Duration queryInterval;
   final Duration endpointTtl;
+  final Duration subnetScanInterval;
 
   final Map<String, DiscoveredEndpoint> _endpoints = {};
   final List<String> _unicastPeers = [];
   final List<String> _localAddresses = [];
+  DateTime? _lastSubnetScan;
 
   MdnsBrowser({
     MdnsTransport? transport,
@@ -220,6 +222,7 @@ class MdnsBrowser {
     DateTime Function()? now,
     this.queryInterval = const Duration(seconds: 4),
     this.endpointTtl = const Duration(seconds: 20),
+    this.subnetScanInterval = const Duration(seconds: 10),
   }) : _transport = transport,
        _interfaceProvider = interfaceProvider ?? listUsableIpv4Interfaces,
        _now = now ?? DateTime.now;
@@ -239,12 +242,12 @@ class MdnsBrowser {
       }
     });
     try {
-      await sendQuery();
+      await sendQuery(scanSubnets: true);
     } catch (_) {}
     if (autoTick) {
       _timer ??= Timer.periodic(queryInterval, (_) async {
         try {
-          await sendQuery();
+          await sendQuery(scanSubnets: true);
         } catch (_) {}
         endpoints();
       });
@@ -259,7 +262,23 @@ class MdnsBrowser {
     return _localAddresses.contains(addr.address);
   }
 
-  Future<void> sendQuery() async {
+  NetworkInterface? _interfaceForIpv4(
+    List<LanInterface> interfaces,
+    String ip,
+  ) {
+    for (final iface in interfaces) {
+      final o = iface.address.rawAddress;
+      if (o.length != 4) continue;
+      final prefix = '${o[0]}.${o[1]}.${o[2]}.';
+      if (ip.startsWith(prefix)) return iface.networkInterface;
+    }
+    return null;
+  }
+
+  Future<void> sendQuery({
+    bool scanSubnets = false,
+    bool forceScan = false,
+  }) async {
     final transport = _transport;
     if (transport == null) return;
     final interfaces = await _interfaceProvider();
@@ -280,15 +299,45 @@ class MdnsBrowser {
         transport.send(packet, group, mdnsPort, iface: iface.networkInterface);
       }
     }
-    final probed = <String>[];
+    if (scanSubnets && interfaces.isNotEmpty) {
+      final now = _now();
+      final due =
+          forceScan ||
+          _lastSubnetScan == null ||
+          now.difference(_lastSubnetScan!) >= subnetScanInterval;
+      if (due) {
+        _lastSubnetScan = now;
+        // Actively probe every host (/24) of every usable NIC. Unicast QU
+        // queries work even when multicast is blocked or binds fail.
+        for (final iface in interfaces) {
+          final o = iface.address.rawAddress;
+          if (o.length != 4) continue;
+          final prefix = '${o[0]}.${o[1]}.${o[2]}';
+          for (var host = 1; host <= 254; host++) {
+            final ip = '$prefix.$host';
+            if (isLocalAddress(ip)) continue;
+            final addr = InternetAddress.tryParse(ip);
+            if (addr == null) continue;
+            for (final packet in ucastPackets) {
+              transport.send(
+                packet,
+                addr,
+                mdnsPort,
+                iface: iface.networkInterface,
+              );
+            }
+          }
+        }
+      }
+    }
+    final probed = <String>{};
     for (final rawIp in _unicastPeers) {
       final addr = InternetAddress.tryParse(rawIp.trim());
       if (addr == null || addr.type != InternetAddressType.IPv4) continue;
-      if (isLocalAddress(addr.address) || probed.contains(addr.address))
-        continue;
-      probed.add(addr.address);
+      if (isLocalAddress(addr.address) || !probed.add(addr.address)) continue;
+      final iface = _interfaceForIpv4(interfaces, addr.address);
       for (final packet in ucastPackets) {
-        transport.send(packet, addr, mdnsPort);
+        transport.send(packet, addr, mdnsPort, iface: iface);
       }
     }
   }

@@ -24,6 +24,7 @@ import 'core/private_store.dart';
 import 'rpc/rpc_router.dart';
 import 'rpc/rpc_server.dart';
 import 'transfer/share_queue.dart';
+import 'core/app_logger.dart';
 
 class AppRuntime {
   final String dataDir;
@@ -252,11 +253,11 @@ class AppRuntime {
       await service.start();
       _peerService = service;
       _peerKeyHex = keyHex;
-      stderr.writeln(
+      logLine(
         '[hyperconnect] LAN clipboard peer service started (id=${service.id})',
       );
     } catch (e) {
-      stderr.writeln('[hyperconnect] LAN clipboard peer service failed: $e');
+      logLine('[hyperconnect] LAN clipboard peer service failed: $e');
     } finally {
       _peerStarting = false;
     }
@@ -284,7 +285,7 @@ class AppRuntime {
           _lastAppliedFilePaths = null;
           await sessionManager.broadcastLocalClipboardContent(update.content);
           _peerService?.broadcastText(text);
-          stderr.writeln(
+          logLine(
             '[hyperconnect] local clipboard changed: text (${utf8.encode(text).length} bytes)',
           );
         case ClipboardImage(:final name, :final bytes):
@@ -292,7 +293,7 @@ class AppRuntime {
           _lastAppliedFilePaths = null;
           // Images are not synced to phones; only mirror them to other PCs.
           await _broadcastLocalImageToPeers(name, 'image/png', bytes);
-          stderr.writeln(
+          logLine(
             '[hyperconnect] local clipboard changed: image (${bytes.length} bytes)',
           );
         case ClipboardFiles(:final paths):
@@ -302,9 +303,7 @@ class AppRuntime {
               applied.length == paths.length &&
               paths.every(applied.contains)) {
             _lastAppliedFilePaths = null;
-            stderr.writeln(
-              '[hyperconnect] clipboard files updated from LAN peer',
-            );
+            logLine('[hyperconnect] clipboard files updated from LAN peer');
             break;
           }
           // Copied files are not synced to phones. When PC↔PC file clipboard
@@ -316,7 +315,7 @@ class AppRuntime {
           if (digest == null) {
             await _broadcastLocalImageFileToPeers(paths);
           }
-          stderr.writeln(
+          logLine(
             '[hyperconnect] local clipboard changed: files (${paths.length}${digest != null ? ', synced to PCs' : ''})',
           );
         case ClipboardUnsupported():
@@ -324,7 +323,7 @@ class AppRuntime {
           break;
       }
     } catch (e) {
-      stderr.writeln('[hyperconnect] clipboard poll failed: $e');
+      logLine('[hyperconnect] clipboard poll failed: $e');
     } finally {
       _lastClipPoll = DateTime.now();
       _clipPolling = false;
@@ -401,7 +400,7 @@ class AppRuntime {
     _lastClipCount = seq;
     _lastLocalClipKind = 'files';
     _lastAppliedFilePaths = paths.toSet();
-    stderr.writeln(
+    logLine(
       '[hyperconnect] received clipboard files from LAN peer (${paths.length} file(s), digest ${digest.length > 12 ? digest.substring(0, 12) : digest})',
     );
   }
@@ -418,11 +417,11 @@ class AppRuntime {
       final seq = await clipboard.writeRemoteImage(fileName, mime, bytes);
       _lastClipCount = seq;
       _lastImageHash = hash;
-      stderr.writeln(
+      logLine(
         '[hyperconnect] received clipboard image from LAN peer: $fileName ($mime, ${bytes.length} bytes)',
       );
     } catch (e) {
-      stderr.writeln('[hyperconnect] apply remote clipboard image failed: $e');
+      logLine('[hyperconnect] apply remote clipboard image failed: $e');
     }
   }
 
@@ -448,12 +447,12 @@ class AppRuntime {
       if (broadcastToPeers) {
         _peerService?.broadcastText(text);
       } else {
-        stderr.writeln(
+        logLine(
           '[hyperconnect] received clipboard text from LAN peer (${utf8.encode(text).length} bytes)',
         );
       }
     } catch (e) {
-      stderr.writeln('[hyperconnect] apply remote clipboard failed: $e');
+      logLine('[hyperconnect] apply remote clipboard failed: $e');
     }
   }
 
@@ -483,7 +482,7 @@ class AppRuntime {
           : Platform.isWindows
           ? 'windows'
           : 'linux',
-      'hostVersion': '0.1.3.05-flutter',
+      'hostVersion': '0.1.3.08-flutter',
       'protocolVersion': '1.0.0',
       'deviceName': _deviceName,
       'deviceType': account.deviceType,

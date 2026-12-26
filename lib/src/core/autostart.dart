@@ -5,6 +5,7 @@ import 'package:flutter/services.dart'
 import 'package:path/path.dart' as p;
 
 import 'paths.dart';
+import 'app_logger.dart';
 
 /// Manage launching HyperConnect automatically when the user logs in.
 class AutostartService {
@@ -185,7 +186,7 @@ class AutostartService {
         if (await file.exists()) await file.delete();
       }
     } catch (e) {
-      stderr.writeln('[hyperconnect] migrate legacy autostart failed: $e');
+      logLine('[hyperconnect] migrate legacy autostart failed: $e');
     }
   }
 

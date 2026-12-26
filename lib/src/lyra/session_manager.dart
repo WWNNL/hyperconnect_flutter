@@ -22,6 +22,7 @@ import '../discovery/mdns_browser.dart';
 import '../transfer/share_queue.dart';
 import 'networking.dart';
 import 'session.dart';
+import '../core/app_logger.dart';
 
 class _SessionSlot {
   bool stop = false;
@@ -50,6 +51,7 @@ class SessionManager {
   bool _stopped = false;
   bool _ticking = false;
   bool _forceMdnsRefresh = false;
+  bool _forceSubnetScan = false;
   Timer? _timer;
   String? _mitalkId;
   String deviceName;
@@ -119,8 +121,9 @@ class SessionManager {
     await listUsableIpv4Interfaces();
   }
 
-  void requestRefreshDiscovery() {
+  void requestRefreshDiscovery({bool forceSubnetScan = false}) {
     _forceMdnsRefresh = true;
+    if (forceSubnetScan) _forceSubnetScan = true;
   }
 
   void addManualProbeIp(String ip) {
@@ -287,10 +290,12 @@ class SessionManager {
       }
       browser.setUnicastPeers(unicastPeers);
       final refresh = _forceMdnsRefresh;
+      final forceScan = _forceSubnetScan;
       _forceMdnsRefresh = false;
+      _forceSubnetScan = false;
       if (refresh) {
         try {
-          await browser.sendQuery();
+          await browser.sendQuery(scanSubnets: true, forceScan: forceScan);
         } catch (_) {}
       }
       final live = browser.endpoints();
@@ -397,7 +402,7 @@ class SessionManager {
       }
       if (slot.stop || _stopped) break;
       if (error != null) {
-        stderr.writeln('[hyperconnect] session to $addr ended: $error');
+        logLine('[hyperconnect] session to $addr ended: $error');
         shareQueue.failPending(addr, error.toString());
       }
       final steps = backoff * 4;
@@ -575,7 +580,7 @@ class SessionManager {
       try {
         await session.handleLocalClipboardContent(content);
       } catch (e) {
-        stderr.writeln('[hyperconnect] clipboard push failed: $e');
+        logLine('[hyperconnect] clipboard push failed: $e');
       }
     }
   }

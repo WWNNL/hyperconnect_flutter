@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
+import 'dart:ui' as ui show PlatformDispatcher;
 
+import 'package:flutter/foundation.dart' as foundation show FlutterError;
 import 'package:flutter/services.dart'
     show Clipboard, ClipboardData, MethodCall, MethodChannel;
 import 'package:desktop_drop/desktop_drop.dart';
@@ -20,6 +22,7 @@ import 'src/core/macos_dock.dart';
 import 'src/core/update_checker.dart';
 import 'src/runtime.dart';
 import 'src/rpc/rpc_client.dart';
+import 'src/core/app_logger.dart';
 
 bool _hasCommand(String name) {
   final path = Platform.environment['PATH'] ?? '/usr/bin:/bin';
@@ -40,6 +43,24 @@ ClipboardBackend _linuxClipboardBackend() {
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  await AppLogger.instance.init();
+  foundation.FlutterError.onError = (details) {
+    AppLogger.instance.crash('FlutterError', details.exception, details.stack);
+    foundation.FlutterError.presentError(details);
+  };
+  ui.PlatformDispatcher.instance.onError = (error, stack) {
+    AppLogger.instance.crash('Uncaught', error, stack);
+    return true;
+  };
+  try {
+    await _bootstrapApp(args);
+  } catch (e, stack) {
+    AppLogger.instance.crash('main', e, stack);
+    rethrow;
+  }
+}
+
+Future<void> _bootstrapApp(List<String> args) async {
   var startHidden =
       args.contains('--hidden') ||
       Platform.environment['HYPERCONNECT_START_HIDDEN'] == '1';
@@ -50,6 +71,7 @@ Future<void> main(List<String> args) async {
         ? WindowsClipboardBackend()
         : _linuxClipboardBackend(),
   );
+  logLine('[hyperconnect] data dir: ${runtime.dataDir}');
   // Keep a single instance per data directory: two instances share the same
   // LAN clipboard ports (SO_REUSEPORT) and split incoming packets, which can
   // break sending clipboard contents to other PCs.
@@ -68,7 +90,7 @@ Future<void> main(List<String> args) async {
     try {
       await requestFile.writeAsString(DateTime.now().toIso8601String());
     } catch (_) {}
-    stderr.writeln(
+    logLine(
       '[hyperconnect] another instance is already running; requested existing window to show',
     );
     exit(0);
@@ -124,10 +146,10 @@ class _HyperConnectAppState extends State<HyperConnectApp> {
       if (widget.startHidden) {
         await Future<void>.delayed(const Duration(milliseconds: 350));
         await _shell.hideToTray();
-        stderr.writeln('[hyperconnect] started hidden to tray');
+        logLine('[hyperconnect] started hidden to tray');
       }
     } catch (e) {
-      stderr.writeln('[hyperconnect] desktop shell init failed: $e');
+      logLine('[hyperconnect] desktop shell init failed: $e');
     }
   }
 
@@ -244,7 +266,7 @@ class _RuntimePageState extends State<RuntimePage> {
       );
       if (await file.exists()) {
         await file.delete();
-        stderr.writeln(
+        logLine(
           '[hyperconnect] another instance requested showing the existing window',
         );
         await widget.shell.showWindow();
@@ -1409,6 +1431,7 @@ class _RuntimePageState extends State<RuntimePage> {
           '发现端点: ${supervisor?['endpoints'] ?? 0}',
       '数据目录: ${_status?['dataDir'] ?? widget.runtime.dataDir}',
       '接收目录: ${_status?['receiveDirectory'] ?? widget.runtime.receiveDir}',
+      '日志目录: ${AppLogger.instance.logDir ?? '未知'}',
       '',
       '最近事件:',
       if (_log.isEmpty) '  暂无事件' else ..._log.take(10).map((l) => '  $l'),
@@ -2231,7 +2254,7 @@ class _SendFilesDialogState extends State<SendFilesDialog> {
           const <String>[];
       if (!mounted) return;
       setState(() => _dragging = false);
-      stderr.writeln('[hyperconnect] native drop paths: $list');
+      logLine('[hyperconnect] native drop paths: $list');
       _addPaths(list);
     }
   }
@@ -2276,7 +2299,7 @@ class _SendFilesDialogState extends State<SendFilesDialog> {
         }
       }
     }
-    stderr.writeln(
+    logLine(
       '[hyperconnect] drop candidates: ${detail.files.map((f) => f.path).toList()} raw=${raw ?? ''}',
     );
     _addPaths(candidates);

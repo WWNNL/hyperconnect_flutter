@@ -59,7 +59,7 @@ class RpcRouter {
       case 'device.remove':
         return _deviceRemove(params);
       case 'device.refreshDiscovery':
-        runtime.sessionManager.requestRefreshDiscovery();
+        runtime.sessionManager.requestRefreshDiscovery(forceSubnetScan: true);
         return {'accepted': true};
       case 'device.probe':
         return _deviceProbe(params);

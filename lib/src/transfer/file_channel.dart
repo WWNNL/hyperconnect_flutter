@@ -15,6 +15,7 @@ import '../lyra/udp.dart';
 import 'file_protocol.dart';
 import 'file_stream.dart';
 import 'file_transport.dart';
+import '../core/app_logger.dart';
 
 const String shareService = 'com.xiaomi.hyperConnect:miLyraShareTransfer';
 const String phoneShareService =
@@ -510,7 +511,7 @@ class FileReceiver {
       datagram: datagram,
     );
     r._listenerPort = port;
-    stderr.writeln(
+    logLine(
       '[hyperconnect] file receiver listening on ${local.address}:$port for ${peer.address}',
     );
     r._acceptSub = listener.listen((socket) {
@@ -523,7 +524,7 @@ class FileReceiver {
         return;
       }
       r._stream = socket;
-      stderr.writeln('[hyperconnect] file receiver TCP connected (port=$port)');
+      logLine('[hyperconnect] file receiver TCP connected (port=$port)');
       r._streamSub = socket.listen(
         (data) {
           r._lastActivity = DateTime.now();
@@ -700,7 +701,7 @@ class FileReceiver {
             final firstName = manifest.files.isEmpty
                 ? ''
                 : manifest.files.first.name;
-            stderr.writeln(
+            logLine(
               '[hyperconnect] incoming manifest: ${manifest.files.length} file(s), $totalSize bytes',
             );
             _manifestPending = ReceiveManifestInfo(
@@ -777,7 +778,7 @@ class FileReceiver {
               );
               final total = expectedList.fold<int>(0, (a, e) => a + e.size);
               _progressPending = (received, total);
-              stderr.writeln(
+              logLine(
                 '[hyperconnect] incoming stream offer id=${offerStream.id} name=${offerStream.name} size=${offerStream.length}',
               );
               final begin = streamBegin(offerStream.id);
@@ -808,7 +809,7 @@ class FileReceiver {
     final bytes = merged.takeBytes();
     if (!_loggedTcpData) {
       _loggedTcpData = true;
-      stderr.writeln(
+      logLine(
         '[hyperconnect] incoming TCP data buffered=${bytes.length} bytes',
       );
     }
@@ -830,7 +831,7 @@ class FileReceiver {
             reliable.send(sealBulk(transferKey, streamResult(r.id)));
             reliable.flush();
           }
-          stderr.writeln(
+          logLine(
             '[hyperconnect] incoming stream ${r.id} saved (${_saved.where((x) => x).length}/${_saved.length})',
           );
         }
@@ -841,9 +842,7 @@ class FileReceiver {
         final total = _expected?.fold<int>(0, (a, e) => a + e.size) ?? 0;
         _progressPending = (received, total);
         if (received >= _nextProgressLog) {
-          stderr.writeln(
-            '[hyperconnect] incoming progress: $received / $total bytes',
-          );
+          logLine('[hyperconnect] incoming progress: $received / $total bytes');
           _nextProgressLog = received + 64 * 1024 * 1024;
         }
         consumed += size;
