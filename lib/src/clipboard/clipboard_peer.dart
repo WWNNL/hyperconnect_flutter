@@ -149,6 +149,8 @@ class ClipboardPeerService {
   final Future<void> Function(List<String> paths, String digest)? onRemoteFiles;
   final void Function(List<Map<String, dynamic>> peers)? onPeersChanged;
   final Map<String, dynamic> Function()? statusProvider;
+  final InternetAddress? bindAddress;
+  final NetworkInterface? bindInterface;
   final int port;
   RawDatagramSocket? _socket;
   StreamSubscription<RawSocketEvent>? _sub;
@@ -180,6 +182,8 @@ class ClipboardPeerService {
     this.onRemoteFiles,
     this.onPeersChanged,
     this.statusProvider,
+    this.bindAddress,
+    this.bindInterface,
     this.port = clipboardPeerPort,
   }) : _key = Uint8List.fromList(key);
 
@@ -261,16 +265,27 @@ class ClipboardPeerService {
     if (_started || _disposed) return;
     _started = true;
     try {
+      final bindAddr = bindAddress ?? InternetAddress.anyIPv4;
       RawDatagramSocket? socket;
       try {
         socket = await RawDatagramSocket.bind(
-          InternetAddress.anyIPv4,
+          bindAddr,
           port,
           reuseAddress: true,
           reusePort: !Platform.isWindows,
         );
       } catch (_) {
         socket = null;
+      }
+      if (socket == null) {
+        try {
+          socket = await RawDatagramSocket.bind(
+            bindAddr,
+            port,
+            reuseAddress: true,
+            reusePort: false,
+          );
+        } catch (_) {}
       }
       socket ??= await RawDatagramSocket.bind(
         InternetAddress.anyIPv4,
@@ -281,19 +296,25 @@ class ClipboardPeerService {
       socket.broadcastEnabled = true;
       _socket = socket;
       final bound = socket;
-      // Join multicast group on every IPv4 interface (best effort).
-      try {
-        final interfaces = await NetworkInterface.list(
-          type: InternetAddressType.IPv4,
-          includeLoopback: false,
-        );
-        final group = InternetAddress(clipboardPeerMulticast);
-        for (final iface in interfaces) {
-          try {
-            bound.joinMulticast(group, iface);
-          } catch (_) {}
-        }
-      } catch (_) {}
+      // Join the multicast group only on the selected interface when pinned.
+      final group = InternetAddress(clipboardPeerMulticast);
+      if (bindInterface != null) {
+        try {
+          bound.joinMulticast(group, bindInterface);
+        } catch (_) {}
+      } else {
+        try {
+          final interfaces = await NetworkInterface.list(
+            type: InternetAddressType.IPv4,
+            includeLoopback: false,
+          );
+          for (final iface in interfaces) {
+            try {
+              bound.joinMulticast(group, iface);
+            } catch (_) {}
+          }
+        } catch (_) {}
+      }
       _sub = bound.listen(
         (event) {
           if (event == RawSocketEvent.read) {
@@ -316,11 +337,23 @@ class ClipboardPeerService {
         },
       );
       try {
-        final tcp = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+        final tcp = await ServerSocket.bind(
+          bindAddress ?? InternetAddress.anyIPv4,
+          0,
+        );
         _tcpServer = tcp;
         _tcpPort = tcp.port;
         tcp.listen(_handleTcpClient);
-      } catch (_) {}
+      } catch (_) {
+        if (bindAddress != null) {
+          try {
+            final tcp = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+            _tcpServer = tcp;
+            _tcpPort = tcp.port;
+            tcp.listen(_handleTcpClient);
+          } catch (_) {}
+        }
+      }
       // Periodic hello lets peers learn our current address; clipboard packets
       // are sent via broadcast, multicast and known-peer unicast.
       _announceTimer = Timer.periodic(const Duration(seconds: 5), (_) {
@@ -806,6 +839,24 @@ class ClipboardPeerService {
     return digest;
   }
 
+  Future<Socket> _connectTcp(
+    String host,
+    int port, {
+    Duration timeout = const Duration(seconds: 5),
+  }) async {
+    if (bindAddress != null) {
+      try {
+        return await Socket.connect(
+          host,
+          port,
+          sourceAddress: bindAddress,
+          timeout: timeout,
+        );
+      } catch (_) {}
+    }
+    return Socket.connect(host, port, timeout: timeout);
+  }
+
   Future<Map<String, dynamic>?> _tcpRequest(
     String host,
     int port,
@@ -813,11 +864,7 @@ class ClipboardPeerService {
   ) async {
     Socket? socket;
     try {
-      socket = await Socket.connect(
-        host,
-        port,
-        timeout: const Duration(seconds: 5),
-      );
+      socket = await _connectTcp(host, port);
       socket.add(_sealJson(request));
       await socket.flush();
       final frame = await _readFrame(socket);
@@ -965,11 +1012,7 @@ class ClipboardPeerService {
     IOSink? out;
     _FrameReader? reader;
     try {
-      socket = await Socket.connect(
-        host,
-        port,
-        timeout: const Duration(seconds: 5),
-      );
+      socket = await _connectTcp(host, port);
       try {
         socket.setOption(SocketOption.tcpNoDelay, true);
       } catch (_) {}
@@ -1020,11 +1063,7 @@ class ClipboardPeerService {
   Future<void> _fetchImage(String host, int port, String msgId) async {
     Socket? socket;
     try {
-      socket = await Socket.connect(
-        host,
-        port,
-        timeout: const Duration(seconds: 5),
-      );
+      socket = await _connectTcp(host, port);
       socket.add(_sealJson({'hc': 1, 't': 'get', 'msg': msgId}));
       await socket.flush();
       final frame = await _readFrame(socket);

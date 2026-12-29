@@ -151,6 +151,20 @@ void main() {
     expect(isUsableLanIpv4(InternetAddress('127.0.0.1')), isFalse);
     expect(isUsableLanIpv4(InternetAddress('192.168.1.12')), isTrue);
     expect(isUsableLanIpv4(InternetAddress('10.0.0.2')), isTrue);
+    expect(
+      sameSubnet24(
+        InternetAddress('192.168.1.10'),
+        InternetAddress('192.168.1.200'),
+      ),
+      isTrue,
+    );
+    expect(
+      sameSubnet24(
+        InternetAddress('192.168.1.10'),
+        InternetAddress('192.168.2.20'),
+      ),
+      isFalse,
+    );
     final pkt = buildPtrQuery('_lyra-mdns._udp.local');
     expect(readU16be(pkt, 4), 1);
     expect(pkt.sublist(pkt.length - 2), [0x00, 0x01]);

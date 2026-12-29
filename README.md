@@ -21,7 +21,8 @@ Rust 守护进程 `mi-continuity-linux` 的部分核心能力，协议常量、�
 | 接收进度条 | 手机→PC 文件/视频接收过程通过 `transfer.progress` / `transfer.getStatus` 暴露进度、当前字节、总字节、文件名与保存目录，界面显示独立接收进度卡，完成后提示保存路径 |
 | 断连检测与状态细分 | Lyra 20s 认证超时、4s KCP ping、10s 无活动/6s 未确认断连、mDNS 20s TTL、会话 2s→20s 指数退避、设备列表按 id 去重排序、`connectionState` / `statusLabel` / capabilities |
 | RPC 接口面 | Unix Socket JSON-RPC 2.0（4 字节大端长度帧，16MiB 上限，0600 权限，多客户端，事件广播）：账号、设备、互传、剪贴板、设置与系统状态 |
-| 日志系统 | 应用运行日志与未捕获异常/Flutter 崩溃堆栈写入工作目录 `logs/`（不可写时回退数据目录 `logs/`，可用 `HYPERCONNECT_LOG_DIR` 覆盖）：`hyperconnect.log` 与 `crash.log`，启动时自动轮转；诊断信息弹窗显示日志目录 |
+| 日志系统 | 应用运行日志与未捕获异常/Flutter 崩溃堆栈写入工作目录 `logs/`（不可写时回退数据目录 `logs/`，可用 `HYPERCONNECT_LOG_DIR` 覆盖）：`hyperconnect.log` 与 `crash.log`，启动时自动轮转；支持 TRACE/DEBUG/INFO/WARN/ERROR 日志级别，可通过设置界面/ RPC 在线切换并持久化（初始级别可用 `HYPERCONNECT_LOG_LEVEL` 设置）；诊断信息弹窗显示日志目录与级别 |
+| 多网卡绑定 | 所有局域网 UDP/TCP（mDNS、剪贴板对等 UDP 45654 / TCP、Lyra 会话 UDP、互传 UDP/TCP 与文件接收端口）均绑定到选定网卡的本地 IPv4 地址；设置界面/RPC 可选择「首选网络接口」（默认自动选择，持久化到 `lan-interface.txt`，也可用 `HYPERCONNECT_LAN_IFACE` 指定），避免 VPN/TUN 默认路由抢走局域网流量 |
 
 **不包含**（范围外）：投屏/屏幕镜像、ADB 无线调试配对、云服务/小爱/米家界面、原版 Electron 客户端契约兼容。
 
@@ -83,8 +84,8 @@ hyperconnect_flutter/
 | `clipboard.readLocal` | — | `{text,files,hasImage,backend}`（读取当前本机剪贴板，用于诊断） |
 | `clipboard.writeLocal` | `{text}` | `{accepted:true}` |
 | `clipboard.setEnabled` | `{enabled:bool}` | clipboardState |
-| `settings.get` | — | `{deviceName,receiveDirectory,mitalkId,clipboardEnabled,fileClipboardEnabled,dataDir}` |
-| `settings.set` | `{key,value}` | `{accepted:bool,reason?,deviceName?}`；支持 `deviceName`、`receiveDirectory`/`downloadPath`、`mitalkId`、`clipboardEnabled`、`fileClipboardEnabled` |
+| `settings.get` | — | `{deviceName,receiveDirectory,mitalkId,clipboardEnabled,fileClipboardEnabled,lanInterface,lanInterfaces,logLevel,logDir,dataDir}` |
+| `settings.set` | `{key,value}` | `{accepted:bool,reason?,deviceName?}`；支持 `deviceName`、`receiveDirectory`/`downloadPath`、`mitalkId`、`clipboardEnabled`、`fileClipboardEnabled`、`lanInterface`、`logLevel` |
 
 `Device` 字段：`id, name, type(phone/pad/pc), addr, online, selected, sameAccount, interconnectEligible, connectionState(connected/offline), statusLabel, modelCode, modelName, marketName, capabilities{fileTransfer,clipboard}`。
 

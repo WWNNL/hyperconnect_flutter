@@ -30,6 +30,32 @@ void main() {
     }
   });
 
+  test('filters log output by runtime log level', () async {
+    final dir = await Directory.systemTemp.createTemp('hc-logs-level-');
+    try {
+      await AppLogger.instance.init(
+        logDir: dir.path,
+        mirrorToStderr: false,
+        level: AppLogLevel.info,
+      );
+      AppLogger.instance.setLevel(AppLogLevel.warn);
+      logLine('[hyperconnect] info hidden');
+      logDebug('[hyperconnect] debug hidden');
+      logWarn('[hyperconnect] warn visible');
+      await AppLogger.instance.close();
+      final appLog = await File('${dir.path}/hyperconnect.log').readAsString();
+      expect(appLog, contains('[hyperconnect] warn visible'));
+      expect(appLog, isNot(contains('info hidden')));
+      expect(appLog, isNot(contains('debug hidden')));
+      expect(AppLogger.parseLevel('debug'), AppLogLevel.debug);
+      expect(AppLogger.parseLevel('Warning'), AppLogLevel.warn);
+      expect(AppLogger.parseLevel('bogus'), isNull);
+    } finally {
+      await AppLogger.instance.close();
+      if (await dir.exists()) await dir.delete(recursive: true);
+    }
+  });
+
   test('rotates oversized logs before opening a new session', () async {
     final dir = await Directory.systemTemp.createTemp('hc-logs-rot-');
     try {

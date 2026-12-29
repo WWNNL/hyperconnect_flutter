@@ -54,6 +54,7 @@ class SessionManager {
   bool _forceSubnetScan = false;
   Timer? _timer;
   String? _mitalkId;
+  String? preferredLanInterface;
   String deviceName;
   final Map<String, ({int bytes, DateTime time, double speed})> _incomingSpeed =
       {};
@@ -258,6 +259,7 @@ class SessionManager {
       deviceCertDer: certDer,
       lv2CertPemBytes: Uint8List.fromList(utf8.encode(lv2Pem)),
       didBytes: didBytes,
+      preferredLanInterface: preferredLanInterface,
     );
   }
 

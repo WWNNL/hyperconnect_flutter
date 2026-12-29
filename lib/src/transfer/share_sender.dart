@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import '../core/bytes.dart';
 import '../core/tlv.dart';
 import '../core/wire.dart';
+import '../discovery/interfaces.dart' show resolveLocalIpForTarget;
 import '../lyra/kcp.dart';
 import '../lyra/networking.dart';
 import '../lyra/udp.dart';
@@ -28,6 +29,7 @@ class _OutStream {
 class ShareSender {
   final ShareRequest request;
   final String deviceName;
+  final String? preferredLanInterface;
   final DateTime Function() _now;
   late final int nonce;
   late final Uint8List key;
@@ -39,6 +41,7 @@ class ShareSender {
   Kcp? _reliable;
   UdpSocketLike? _udp;
   InternetAddress? _peerAddress;
+  InternetAddress? _localAddress;
   Socket? _tcp;
   StreamSubscription<Uint8List>? _tcpSub;
   StreamSubscription<UdpPacket>? _udpSub;
@@ -58,6 +61,7 @@ class ShareSender {
   ShareSender({
     required this.request,
     required this.deviceName,
+    this.preferredLanInterface,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now {
     nonce = readU32le(randomBytes(4), 0) & 0x7fffffff;
@@ -118,9 +122,23 @@ class ShareSender {
     if (server == 0 || port == 0) {
       throw const FormatException('Invalid share peer port');
     }
-    final bind = peerIp.type == InternetAddressType.IPv4
-        ? InternetAddress.anyIPv4
-        : InternetAddress.anyIPv6;
+    InternetAddress bind;
+    if (peerIp.type == InternetAddressType.IPv4) {
+      final localIp = await resolveLocalIpForTarget(
+        peerIp,
+        preferredName: preferredLanInterface,
+      );
+      if (localIp.rawAddress.every((b) => b == 0)) {
+        bind = InternetAddress.anyIPv4;
+        _localAddress = null;
+      } else {
+        bind = localIp;
+        _localAddress = localIp;
+      }
+    } else {
+      bind = InternetAddress.anyIPv6;
+      _localAddress = null;
+    }
     final udp = await IoUdpSocket.bind(bind, 0);
     _udp = udp;
     _peerAddress = peerIp;
@@ -264,6 +282,7 @@ class ShareSender {
         final socket = await Socket.connect(
           _peerAddress!,
           port,
+          sourceAddress: _localAddress,
           timeout: const Duration(seconds: 3),
         );
         _tcp = socket;

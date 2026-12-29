@@ -34,6 +34,7 @@ class SessionConfig {
   final Uint8List deviceCertDer;
   final Uint8List lv2CertPemBytes;
   final Uint8List didBytes;
+  final String? preferredLanInterface;
 
   const SessionConfig({
     required this.dataDir,
@@ -46,6 +47,7 @@ class SessionConfig {
     required this.deviceCertDer,
     required this.lv2CertPemBytes,
     required this.didBytes,
+    this.preferredLanInterface,
   });
 }
 
@@ -215,7 +217,10 @@ class LyraSession {
       deviceType: config.deviceType,
     );
     final bindAddr = target.isIpv4
-        ? InternetAddress.anyIPv4
+        ? await resolveLocalIpForTarget(
+            target.address,
+            preferredName: config.preferredLanInterface,
+          )
         : InternetAddress.anyIPv6;
     final socket = socketFactory != null
         ? await socketFactory!(bindAddr, 0)
@@ -306,6 +311,7 @@ class LyraSession {
         final sender = ShareSender(
           request: request,
           deviceName: config.deviceName,
+          preferredLanInterface: config.preferredLanInterface,
         );
         _sender = sender;
         try {
@@ -799,7 +805,10 @@ class LyraSession {
           throw const FormatException('Missing bulk port binding');
         }
         binding.verify(request);
-        final localIp = await resolveLocalIpForTarget(target.address);
+        final localIp = await resolveLocalIpForTarget(
+          target.address,
+          preferredName: config.preferredLanInterface,
+        );
         final probe = await FileReceiver.open(
           local: localIp,
           peer: target.address,

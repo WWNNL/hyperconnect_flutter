@@ -612,13 +612,31 @@ class _RuntimePageState extends State<RuntimePage> {
     bool? startHiddenEnabled;
     bool dockVisible = true;
     var fileClipboardEnabled = false;
+    var lanInterface = '';
+    var logLevel = 'INFO';
+    var lanInterfaces = <Map<String, dynamic>>[];
     try {
       autostartEnabled = await autostart.isEnabled();
       startHiddenEnabled = await autostart.isStartHidden();
       if (Platform.isMacOS) dockVisible = await macDock.load();
       final settings = await _client?.call('settings.get');
-      if (settings is Map && settings['fileClipboardEnabled'] == true) {
-        fileClipboardEnabled = true;
+      if (settings is Map) {
+        if (settings['fileClipboardEnabled'] == true) {
+          fileClipboardEnabled = true;
+        }
+        if (settings['lanInterface'] is String) {
+          lanInterface = settings['lanInterface'] as String;
+        }
+        if (settings['logLevel'] is String) {
+          logLevel = settings['logLevel'] as String;
+        }
+        final list = settings['lanInterfaces'];
+        if (list is List) {
+          lanInterfaces = [
+            for (final item in list)
+              if (item is Map) Map<String, dynamic>.from(item),
+          ];
+        }
       }
     } catch (_) {
       autostartEnabled ??= false;
@@ -628,10 +646,14 @@ class _RuntimePageState extends State<RuntimePage> {
     var startHiddenBusy = false;
     var dockBusy = false;
     var fileClipboardBusy = false;
+    var lanBusy = false;
+    var logLevelBusy = false;
     String? autostartError;
     String? startHiddenError;
     String? dockError;
     String? fileClipboardError;
+    String? lanError;
+    String? logLevelError;
     final updateChecker = UpdateChecker();
     final currentVersion = (_status?['hostVersion'] as String?)?.trim() ?? '';
     var updateBusy = false;
@@ -869,6 +891,64 @@ class _RuntimePageState extends State<RuntimePage> {
               }
             }
 
+            Future<void> changeLanInterface(String value) async {
+              if (lanBusy) return;
+              final previous = lanInterface;
+              setDialogState(() {
+                lanBusy = true;
+                lanError = null;
+              });
+              try {
+                final res = await _client?.call('settings.set', {
+                  'key': 'lanInterface',
+                  'value': value,
+                });
+                if (res is! Map || res['accepted'] != true) {
+                  throw StateError(
+                    res is Map ? '${res['reason'] ?? '设置失败'}' : '后台服务未连接',
+                  );
+                }
+                lanInterface = value;
+                if (mounted) {
+                  _toast(value.isEmpty ? '已切换为自动选择网卡' : '首选网卡：$value');
+                }
+              } catch (e) {
+                lanInterface = previous;
+                lanError = '设置失败：$e';
+              } finally {
+                lanBusy = false;
+                if (ctx.mounted) setDialogState(() {});
+              }
+            }
+
+            Future<void> changeLogLevel(String value) async {
+              if (logLevelBusy) return;
+              final previous = logLevel;
+              setDialogState(() {
+                logLevelBusy = true;
+                logLevelError = null;
+              });
+              try {
+                final res = await _client?.call('settings.set', {
+                  'key': 'logLevel',
+                  'value': value,
+                });
+                if (res is! Map || res['accepted'] != true) {
+                  throw StateError(
+                    res is Map ? '${res['reason'] ?? '设置失败'}' : '后台服务未连接',
+                  );
+                }
+                logLevel = (res['logLevel'] ?? value).toString();
+                if (mounted) _toast('日志级别已切换为 $logLevel');
+              } catch (e) {
+                logLevel = previous;
+                logLevelError = '设置失败：$e';
+              } finally {
+                logLevelBusy = false;
+                if (ctx.mounted) setDialogState(() {});
+              }
+            }
+
             Future<void> checkUpdate() async {
               if (updateBusy) return;
               setDialogState(() {
@@ -952,6 +1032,21 @@ class _RuntimePageState extends State<RuntimePage> {
             );
 
             final hasUpdate = updateHasUpdate == true && updateLatest != null;
+            final lanOptions = <String, String>{'': '自动'};
+            for (final item in lanInterfaces) {
+              final name = '${item['name'] ?? ''}'.trim();
+              if (name.isEmpty) continue;
+              final address = '${item['address'] ?? ''}'.trim();
+              lanOptions[name] = address.isEmpty ? name : '$name · $address';
+            }
+            if (lanInterface.isNotEmpty &&
+                !lanOptions.containsKey(lanInterface)) {
+              lanOptions[lanInterface] = '$lanInterface（当前不可用）';
+            }
+            const logLevels = ['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR'];
+            final currentLogLevel = logLevels.contains(logLevel)
+                ? logLevel
+                : 'INFO';
             final maxContentHeight = MediaQuery.sizeOf(ctx).height * 0.72;
             return AlertDialog(
               insetPadding: const EdgeInsets.symmetric(
@@ -1075,6 +1170,173 @@ class _RuntimePageState extends State<RuntimePage> {
                               busy: fileClipboardBusy,
                               error: fileClipboardError,
                               onChanged: toggleFileClipboard,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        sectionCard(
+                          icon: Icons.lan,
+                          title: '网络与日志',
+                          children: [
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        '首选网络接口',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '局域网 UDP/TCP 绑定到该网卡，避开 VPN / TUN 路由干扰',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                      if (lanError != null) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          lanError!,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: cs.error,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 145,
+                                  child: lanBusy
+                                      ? const Center(
+                                          child: Padding(
+                                            padding: EdgeInsets.all(8),
+                                            child: SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      : DropdownButton<String>(
+                                          value: lanInterface,
+                                          isExpanded: true,
+                                          isDense: true,
+                                          underline: const SizedBox.shrink(),
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: cs.onSurface,
+                                          ),
+                                          items: [
+                                            for (final entry
+                                                in lanOptions.entries)
+                                              DropdownMenuItem(
+                                                value: entry.key,
+                                                child: Text(
+                                                  entry.value,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                          ],
+                                          onChanged: (value) {
+                                            if (value != null &&
+                                                value != lanInterface) {
+                                              changeLanInterface(value);
+                                            }
+                                          },
+                                        ),
+                                ),
+                              ],
+                            ),
+                            rowDivider(),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const Text(
+                                        '日志级别',
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        '日志目录：${AppLogger.instance.logDir ?? '未知'}',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                      if (logLevelError != null) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          logLevelError!,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: cs.error,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 110,
+                                  child: logLevelBusy
+                                      ? const Center(
+                                          child: Padding(
+                                            padding: EdgeInsets.all(8),
+                                            child: SizedBox(
+                                              width: 18,
+                                              height: 18,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      : DropdownButton<String>(
+                                          value: currentLogLevel,
+                                          isExpanded: true,
+                                          isDense: true,
+                                          underline: const SizedBox.shrink(),
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            color: cs.onSurface,
+                                          ),
+                                          items: [
+                                            for (final level in logLevels)
+                                              DropdownMenuItem(
+                                                value: level,
+                                                child: Text(level),
+                                              ),
+                                          ],
+                                          onChanged: (value) {
+                                            if (value != null &&
+                                                value != currentLogLevel) {
+                                              changeLogLevel(value);
+                                            }
+                                          },
+                                        ),
+                                ),
+                              ],
                             ),
                           ],
                         ),
@@ -1431,7 +1693,8 @@ class _RuntimePageState extends State<RuntimePage> {
           '发现端点: ${supervisor?['endpoints'] ?? 0}',
       '数据目录: ${_status?['dataDir'] ?? widget.runtime.dataDir}',
       '接收目录: ${_status?['receiveDirectory'] ?? widget.runtime.receiveDir}',
-      '日志目录: ${AppLogger.instance.logDir ?? '未知'}',
+      '日志目录: ${AppLogger.instance.logDir ?? '未知'} (${AppLogger.instance.levelName})',
+      '首选网卡: ${widget.runtime.preferredLanInterface ?? '自动'}',
       '',
       '最近事件:',
       if (_log.isEmpty) '  暂无事件' else ..._log.take(10).map((l) => '  $l'),

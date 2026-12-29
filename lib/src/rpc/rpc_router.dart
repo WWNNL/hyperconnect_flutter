@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import '../core/app_logger.dart';
 import '../runtime.dart';
 import 'rpc_server.dart';
 
@@ -100,6 +101,10 @@ class RpcRouter {
           'mitalkId': runtime.sessionManager.mitalkId,
           'clipboardEnabled': runtime.clipboard.enabled,
           'fileClipboardEnabled': runtime.fileClipboardEnabled,
+          'lanInterface': runtime.preferredLanInterface ?? '',
+          'lanInterfaces': await runtime.lanInterfacesJson(),
+          'logLevel': AppLogger.instance.levelName,
+          'logDir': AppLogger.instance.logDir ?? '',
           'dataDir': runtime.dataDir,
         };
       case 'settings.set':
@@ -298,6 +303,30 @@ class RpcRouter {
       }
       await runtime.setFileClipboardEnabled(value);
       return {'accepted': true};
+    }
+    if (key == 'lanInterface') {
+      if (value is! String) {
+        return {'accepted': false, 'reason': 'Invalid lanInterface value'};
+      }
+      final name = value.trim();
+      if (name.isNotEmpty) {
+        final ifaces = await runtime.lanInterfacesJson();
+        if (!ifaces.any((i) => i['name'] == name)) {
+          return {'accepted': false, 'reason': 'Unknown lanInterface'};
+        }
+      }
+      await runtime.setPreferredLanInterface(name);
+      return {
+        'accepted': true,
+        'lanInterface': runtime.preferredLanInterface ?? '',
+      };
+    }
+    if (key == 'logLevel') {
+      if (value is! String || AppLogger.parseLevel(value) == null) {
+        return {'accepted': false, 'reason': 'Invalid logLevel value'};
+      }
+      await runtime.setLogLevel(value);
+      return {'accepted': true, 'logLevel': AppLogger.instance.levelName};
     }
     return {'accepted': true};
   }

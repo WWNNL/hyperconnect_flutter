@@ -223,10 +223,53 @@ List<_IfAddrNet>? _interfacesWithMasks() {
   }
 }
 
+bool sameSubnet24(InternetAddress a, InternetAddress b) {
+  if (a.type != InternetAddressType.IPv4 ||
+      b.type != InternetAddressType.IPv4) {
+    return false;
+  }
+  final x = a.rawAddress;
+  final y = b.rawAddress;
+  return x[0] == y[0] && x[1] == y[1] && x[2] == y[2];
+}
+
+/// Selects the preferred LAN interface: explicit name first, then a /24 subnet
+/// match for [target], then the first usable interface.
+Future<LanInterface?> selectLanInterface({
+  String? preferredName,
+  InternetAddress? target,
+}) async {
+  final ifaces = await listUsableIpv4Interfaces();
+  if (ifaces.isEmpty) return null;
+  if (preferredName != null && preferredName.isNotEmpty) {
+    for (final iface in ifaces) {
+      if (iface.name == preferredName) return iface;
+    }
+  }
+  if (target != null) {
+    for (final iface in ifaces) {
+      if (sameSubnet24(iface.address, target)) return iface;
+    }
+  }
+  return ifaces.first;
+}
+
 /// Finds the local IPv4 address whose subnet includes [target] (best effort).
-Future<InternetAddress> resolveLocalIpForTarget(InternetAddress target) async {
+Future<InternetAddress> resolveLocalIpForTarget(
+  InternetAddress target, {
+  String? preferredName,
+}) async {
   if (target.isLoopback) return target;
-  if (Platform.isLinux && target.type == InternetAddressType.IPv4) {
+  if (target.type != InternetAddressType.IPv4) {
+    return InternetAddress.anyIPv6;
+  }
+  if (preferredName != null && preferredName.isNotEmpty) {
+    final ifaces = await listUsableIpv4Interfaces();
+    for (final iface in ifaces) {
+      if (iface.name == preferredName) return iface.address;
+    }
+  }
+  if (Platform.isLinux) {
     // With multiple interfaces on the same subnet (e.g. Ethernet + Wi-Fi),
     // pick the source address selected by the actual route to the peer.
     for (final ipBin in const ['/usr/sbin/ip', '/sbin/ip', 'ip']) {
@@ -247,24 +290,23 @@ Future<InternetAddress> resolveLocalIpForTarget(InternetAddress target) async {
         }
       } catch (_) {}
     }
-  }
-  final list = Platform.isLinux ? _interfacesWithMasks() : null;
-  if (list != null && target.type == InternetAddressType.IPv4) {
-    final t = target.rawAddress;
-    for (final entry in list) {
-      final a = entry.address.rawAddress;
-      var match = true;
-      for (var i = 0; i < 4; i++) {
-        if ((a[i] & entry.mask[i]) != (t[i] & entry.mask[i])) {
-          match = false;
-          break;
+    final list = _interfacesWithMasks();
+    if (list != null) {
+      final t = target.rawAddress;
+      for (final entry in list) {
+        final a = entry.address.rawAddress;
+        var match = true;
+        for (var i = 0; i < 4; i++) {
+          if ((a[i] & entry.mask[i]) != (t[i] & entry.mask[i])) {
+            match = false;
+            break;
+          }
         }
+        if (match) return entry.address;
       }
-      if (match) return entry.address;
     }
-    if (list.isNotEmpty) return list.first.address;
   }
-  final ifaces = await listUsableIpv4Interfaces();
-  if (ifaces.isNotEmpty) return ifaces.first.address;
+  final matched = await selectLanInterface(target: target);
+  if (matched != null) return matched.address;
   return InternetAddress.anyIPv4;
 }

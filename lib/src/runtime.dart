@@ -10,6 +10,7 @@ import 'clipboard/clipboard_manager.dart';
 import 'clipboard/clipboard_peer.dart';
 import 'clipboard/clipboard_types.dart';
 import 'devices/device_registry.dart';
+import 'discovery/interfaces.dart';
 import 'discovery/mdns_browser.dart';
 import 'lyra/networking.dart';
 import 'lyra/session.dart';
@@ -48,9 +49,11 @@ class AppRuntime {
   Map<String, dynamic>? lastClipboardState;
   bool _started = false;
   String _deviceName = localDeviceName();
+  String? _preferredLanInterface;
 
   ClipboardPeerService? _peerService;
   String? _peerKeyHex;
+  String? _peerInterfaceKey;
   bool _peerStarting = false;
   Timer? _clipTimer;
   bool _clipInitial = true;
@@ -112,6 +115,44 @@ class AppRuntime {
   bool get isStarted => _started;
 
   String get deviceName => _deviceName;
+
+  String? get preferredLanInterface => _preferredLanInterface;
+
+  Future<List<Map<String, dynamic>>> lanInterfacesJson() async {
+    final ifaces = await listUsableIpv4Interfaces();
+    return [
+      for (final iface in ifaces)
+        {'name': iface.name, 'address': iface.address.address},
+    ];
+  }
+
+  Future<void> setPreferredLanInterface(String? raw) async {
+    final name = (raw ?? '').trim();
+    final next = name.isEmpty ? null : name;
+    _preferredLanInterface = next;
+    await privateSaveString(p.join(dataDir, 'lan-interface.txt'), next ?? '');
+    sessionManager.preferredLanInterface = next;
+    final old = _peerService;
+    _peerService = null;
+    _peerKeyHex = null;
+    _peerInterfaceKey = null;
+    if (old != null) await old.stop();
+    await _maybeStartPeerService();
+    sessionManager.requestReconnect();
+    _emit('settings.lanInterfaceChanged', {'lanInterface': next ?? ''});
+  }
+
+  Future<void> setLogLevel(String raw) async {
+    final level = AppLogger.parseLevel(raw);
+    if (level == null) {
+      throw const FormatException('Invalid log level');
+    }
+    AppLogger.instance.setLevel(level);
+    await privateSaveString(
+      p.join(dataDir, 'log-level.txt'),
+      level.name.toUpperCase(),
+    );
+  }
 
   List<Map<String, dynamic>> get lanPeerList =>
       _peerService?.peerListJson() ?? const [];
@@ -185,6 +226,26 @@ class AppRuntime {
     if (savedFileClipboard != null) {
       fileClipboardEnabled = savedFileClipboard.trim() == '1';
     }
+    final savedLanInterface = await readFileStringIfExists(
+      p.join(dataDir, 'lan-interface.txt'),
+    );
+    if (savedLanInterface != null) {
+      final trimmed = savedLanInterface.trim();
+      _preferredLanInterface = trimmed.isEmpty ? null : trimmed;
+    } else {
+      final envIface = Platform.environment['HYPERCONNECT_LAN_IFACE']?.trim();
+      if (envIface != null && envIface.isNotEmpty) {
+        _preferredLanInterface = envIface;
+      }
+    }
+    sessionManager.preferredLanInterface = _preferredLanInterface;
+    final savedLogLevel = await readFileStringIfExists(
+      p.join(dataDir, 'log-level.txt'),
+    );
+    if (savedLogLevel != null) {
+      final level = AppLogger.parseLevel(savedLogLevel);
+      if (level != null) AppLogger.instance.setLevel(level);
+    }
     sessionManager.deviceName = _deviceName;
     await account.restoreCachedSession();
     if (account.needsCertificateReissue) {
@@ -218,13 +279,22 @@ class AppRuntime {
       if (pem == null || pem.isEmpty) return;
       final key = sha256Bytes(utf8.encode(pem));
       final keyHex = hexLower(key);
-      if (_peerService != null && _peerKeyHex == keyHex) {
+      final lan = await selectLanInterface(
+        preferredName: _preferredLanInterface,
+      );
+      final interfaceKey = lan == null
+          ? ''
+          : '${lan.name}|${lan.address.address}';
+      if (_peerService != null &&
+          _peerKeyHex == keyHex &&
+          _peerInterfaceKey == interfaceKey) {
         _peerService!.updateDeviceName(_deviceName);
         return;
       }
       final old = _peerService;
       _peerService = null;
       _peerKeyHex = null;
+      _peerInterfaceKey = null;
       if (old != null) await old.stop();
       final service = ClipboardPeerService(
         key: key,
@@ -235,6 +305,8 @@ class AppRuntime {
         fileSyncEnabled: () => fileClipboardEnabled,
         onRemoteFiles: _onPeerFiles,
         onPeersChanged: _onLanPeersChanged,
+        bindAddress: lan?.address,
+        bindInterface: lan?.networkInterface,
         statusProvider: () => {
           'seq': clipboard.changeSeq,
           'enabled': clipboard.enabled,
@@ -245,6 +317,7 @@ class AppRuntime {
               : Platform.isWindows
               ? 'windows'
               : 'linux',
+          'interface': lan?.name ?? '',
           'pollMs': _lastClipPoll.millisecondsSinceEpoch,
           'polling': _clipPolling,
           'lastKind': _lastLocalClipKind,
@@ -253,8 +326,10 @@ class AppRuntime {
       await service.start();
       _peerService = service;
       _peerKeyHex = keyHex;
+      _peerInterfaceKey = interfaceKey;
       logLine(
-        '[hyperconnect] LAN clipboard peer service started (id=${service.id})',
+        '[hyperconnect] LAN clipboard peer service started '
+        '(id=${service.id}, interface=${lan?.name ?? 'any'}${lan != null ? ' ${lan.address.address}' : ''})',
       );
     } catch (e) {
       logLine('[hyperconnect] LAN clipboard peer service failed: $e');
@@ -482,7 +557,7 @@ class AppRuntime {
           : Platform.isWindows
           ? 'windows'
           : 'linux',
-      'hostVersion': '0.1.3.09-flutter',
+      'hostVersion': '0.1.3.10-flutter',
       'protocolVersion': '1.0.0',
       'deviceName': _deviceName,
       'deviceType': account.deviceType,

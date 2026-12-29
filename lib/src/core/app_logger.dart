@@ -4,10 +4,13 @@ import 'package:path/path.dart' as p;
 
 import 'paths.dart';
 
-/// Lightweight file logger with crash recording.
+enum AppLogLevel { trace, debug, info, warn, error }
+
+/// Lightweight file logger with crash recording and runtime-adjustable levels.
 ///
 /// Logs are written under `<working directory>/logs` when writable, otherwise
-/// under `<data directory>/logs`. Set `HYPERCONNECT_LOG_DIR` to override.
+/// under `<data directory>/logs`. Set `HYPERCONNECT_LOG_DIR` to override the
+/// directory and `HYPERCONNECT_LOG_LEVEL` for the initial level.
 class AppLogger {
   static final AppLogger instance = AppLogger._();
 
@@ -18,6 +21,7 @@ class AppLogger {
 
   String? _logDir;
   RandomAccessFile? _raf;
+  AppLogLevel _level = AppLogLevel.info;
   bool _mirrorToStderr = true;
   bool _inCrash = false;
 
@@ -25,14 +29,48 @@ class AppLogger {
 
   bool get isInitialized => _raf != null;
 
+  AppLogLevel get level => _level;
+
+  String get levelName => _level.name.toUpperCase();
+
+  static AppLogLevel? parseLevel(String? raw) {
+    if (raw == null) return null;
+    switch (raw.trim().toLowerCase()) {
+      case 'trace':
+        return AppLogLevel.trace;
+      case 'debug':
+        return AppLogLevel.debug;
+      case 'info':
+        return AppLogLevel.info;
+      case 'warn':
+      case 'warning':
+        return AppLogLevel.warn;
+      case 'error':
+        return AppLogLevel.error;
+      default:
+        return null;
+    }
+  }
+
+  void setLevel(AppLogLevel level) {
+    if (_level == level) return;
+    _level = level;
+    info('log level set to ${level.name.toUpperCase()}');
+  }
+
   Future<void> init({
     String? logDir,
     String? fallbackDir,
     bool mirrorToStderr = true,
+    AppLogLevel? level,
   }) async {
     await close();
     final dir = _resolveLogDir(logDir, fallbackDir);
     if (dir == null) return;
+    _level =
+        level ??
+        parseLevel(Platform.environment['HYPERCONNECT_LOG_LEVEL']) ??
+        AppLogLevel.info;
     try {
       await Directory(dir).create(recursive: true);
       _rotateIfNeeded(p.join(dir, 'hyperconnect.log'), _maxAppLogBytes);
@@ -43,7 +81,7 @@ class AppLogger {
           .open(mode: FileMode.append);
       info(
         '===== logger started (${Platform.operatingSystem} '
-        '${Platform.version.split(' ').first}) =====',
+        '${Platform.version.split(' ').first}, level=$levelName) =====',
       );
     } catch (_) {
       _raf = null;
@@ -79,13 +117,18 @@ class AppLogger {
     } catch (_) {}
   }
 
-  void info(String message) => _write('INFO', message);
+  void trace(String message) => _write(AppLogLevel.trace, message);
 
-  void warn(String message) => _write('WARN', message);
+  void debug(String message) => _write(AppLogLevel.debug, message);
 
-  void error(String message) => _write('ERROR', message);
+  void info(String message) => _write(AppLogLevel.info, message);
 
-  void _write(String level, String message) {
+  void warn(String message) => _write(AppLogLevel.warn, message);
+
+  void error(String message) => _write(AppLogLevel.error, message);
+
+  void _write(AppLogLevel level, String message) {
+    if (level.index < _level.index) return;
     final timestamp = DateTime.now().toIso8601String();
     if (_mirrorToStderr) {
       try {
@@ -95,7 +138,9 @@ class AppLogger {
     final raf = _raf;
     if (raf == null) return;
     try {
-      raf.writeStringSync('$timestamp [$level] $message\n');
+      raf.writeStringSync(
+        '$timestamp [${level.name.toUpperCase()}] $message\n',
+      );
       raf.flushSync();
     } catch (_) {}
   }
@@ -154,3 +199,9 @@ class AppLogger {
 
 /// Mirrors a log line to stderr (when available) and the log file.
 void logLine(String message) => AppLogger.instance.info(message);
+
+void logDebug(String message) => AppLogger.instance.debug(message);
+
+void logWarn(String message) => AppLogger.instance.warn(message);
+
+void logError(String message) => AppLogger.instance.error(message);
