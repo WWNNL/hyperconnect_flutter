@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hyperconnect_flutter/src/core/update_checker.dart';
@@ -61,6 +62,60 @@ void main() {
     final unknown = await checkerFor('0.1.2.12').check('');
     expect(unknown.hasUpdate, isFalse);
   });
+
+  test('retries transient 502 errors and then succeeds', () async {
+    var attempts = 0;
+    final checker = UpdateChecker(
+      retryDelay: Duration.zero,
+      fetcher: (url, timeout) async {
+        attempts++;
+        if (attempts < 3) {
+          throw const HttpException('HTTP 502');
+        }
+        return jsonEncode({
+          'version': '0.1.3.08',
+          'tag': '0.1.3.08',
+          'releaseUrl': 'https://github.com/WWNNL/hyperconnect_flutter/releases/tag/0.1.3.08',
+        });
+      },
+    );
+    final result = await checker.check('0.1.3.05-flutter');
+    expect(attempts, 3);
+    expect(result.hasUpdate, isTrue);
+    expect(result.latest.version, '0.1.3.08');
+  });
+
+  test(
+    'falls back to GitHub API when manifest endpoint keeps failing',
+    () async {
+      final urls = <String>[];
+      final checker = UpdateChecker(
+        retryDelay: Duration.zero,
+        fetcher: (url, timeout) async {
+          urls.add(url.toString());
+          if (url.toString() == UpdateChecker.defaultManifestUrl) {
+            throw const HttpException('HTTP 502');
+          }
+          expect(url.toString(), UpdateChecker.defaultApiUrl);
+          return jsonEncode({
+            'tag_name': '0.1.3.08',
+            'html_url': 'https://github.com/WWNNL/hyperconnect_flutter/releases/tag/0.1.3.08',
+            'published_at': '2026-12-29T00:00:00Z',
+          });
+        },
+      );
+      final result = await checker.check('0.1.3.05-flutter');
+      expect(result.hasUpdate, isTrue);
+      expect(result.latest.version, '0.1.3.08');
+      expect(result.latest.tag, '0.1.3.08');
+      expect(result.latest.releaseUrl, contains('/releases/tag/0.1.3.08'));
+      expect(
+        urls.where((u) => u == UpdateChecker.defaultManifestUrl).length,
+        4,
+      );
+      expect(urls.last, UpdateChecker.defaultApiUrl);
+    },
+  );
 
   test('rejects malformed manifests', () {
     expect(

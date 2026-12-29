@@ -482,7 +482,7 @@ class AppRuntime {
           : Platform.isWindows
           ? 'windows'
           : 'linux',
-      'hostVersion': '0.1.3.08-flutter',
+      'hostVersion': '0.1.3.09-flutter',
       'protocolVersion': '1.0.0',
       'deviceName': _deviceName,
       'deviceType': account.deviceType,
