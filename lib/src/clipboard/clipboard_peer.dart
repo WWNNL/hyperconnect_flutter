@@ -153,6 +153,7 @@ class ClipboardPeerService {
   final NetworkInterface? bindInterface;
   final int port;
   RawDatagramSocket? _socket;
+  RawDatagramSocket? _sendSocket;
   StreamSubscription<RawSocketEvent>? _sub;
   Timer? _announceTimer;
   bool _started = false;
@@ -265,7 +266,10 @@ class ClipboardPeerService {
     if (_started || _disposed) return;
     _started = true;
     try {
-      final bindAddr = bindAddress ?? InternetAddress.anyIPv4;
+      // Broadcast/multicast packets are only delivered to sockets bound to
+      // the wildcard address; binding to a specific local IP silently drops
+      // inbound hello/status broadcasts from other PCs on macOS.
+      final bindAddr = InternetAddress.anyIPv4;
       RawDatagramSocket? socket;
       try {
         socket = await RawDatagramSocket.bind(
@@ -295,6 +299,16 @@ class ClipboardPeerService {
       );
       socket.broadcastEnabled = true;
       _socket = socket;
+      // Outbound packets go through a separate socket bound to the chosen
+      // interface address so they leave via the preferred NIC even when a
+      // VPN/TUN owns the default route.
+      if (bindAddress != null) {
+        try {
+          final sender = await RawDatagramSocket.bind(bindAddress!, 0);
+          sender.broadcastEnabled = true;
+          _sendSocket = sender;
+        } catch (_) {}
+      }
       final bound = socket;
       // Join the multicast group only on the selected interface when pinned.
       final group = InternetAddress(clipboardPeerMulticast);
@@ -362,14 +376,17 @@ class ClipboardPeerService {
       });
       _sendHello();
     } catch (e) {
+      _socket?.close();
       _socket = null;
+      _sendSocket?.close();
+      _sendSocket = null;
       _started = false;
       rethrow;
     }
   }
 
   void _sendRaw(Map<String, dynamic> payload, List<InternetAddress> targets) {
-    final socket = _socket;
+    final socket = _sendSocket ?? _socket;
     if (socket == null || _disposed || targets.isEmpty) return;
     final data = Uint8List.fromList(utf8.encode(jsonEncode(payload)));
     for (final target in targets) {
@@ -1215,6 +1232,10 @@ class ClipboardPeerService {
       _socket?.close();
     } catch (_) {}
     _socket = null;
+    try {
+      _sendSocket?.close();
+    } catch (_) {}
+    _sendSocket = null;
     try {
       await _tcpServer?.close();
     } catch (_) {}

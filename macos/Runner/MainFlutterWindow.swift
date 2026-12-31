@@ -6,11 +6,29 @@ class MainFlutterWindow: NSWindow {
   private var appChannel: FlutterMethodChannel?
 
   private func activateApplication() {
+    if NSApp.isHidden {
+      NSApp.unhide(nil)
+    }
     if #available(macOS 14.0, *) {
       NSApp.activate()
     } else {
       NSApp.activate(ignoringOtherApps: true)
     }
+  }
+
+  private func revealMainWindow() {
+    if NSApp.isHidden {
+      NSApp.unhide(nil)
+    }
+    if isMiniaturized {
+      deminiaturize(nil)
+    }
+    // Order the window front even when the app is running with the
+    // .accessory activation policy (Dock icon hidden) or another app owns
+    // the foreground.
+    orderFrontRegardless()
+    makeKeyAndOrderFront(nil)
+    activateApplication()
   }
 
   override func awakeFromNib() {
@@ -52,7 +70,7 @@ class MainFlutterWindow: NSWindow {
         }
         result(true)
       case "activate":
-        self?.activateApplication()
+        self?.revealMainWindow()
         result(true)
       case "setAutostart":
         if #available(macOS 13.0, *) {

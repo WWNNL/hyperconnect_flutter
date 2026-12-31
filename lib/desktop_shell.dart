@@ -143,7 +143,17 @@ class DesktopShell {
 
   Future<void> showWindow() async {
     final window = _window;
-    if (window == null) return;
+    if (window == null) {
+      if (Platform.isMacOS) {
+        // Keep the native fallback working even if window_manager could not
+        // resolve the window handle (e.g. accessory apps after hiding).
+        try {
+          await _macWindowChannel.invokeMethod('activate');
+        } catch (_) {}
+        onWindowShown?.call();
+      }
+      return;
+    }
     if (window.isMinimized) window.restore();
     final wasMaximized = window.isMaximized;
     window.show();

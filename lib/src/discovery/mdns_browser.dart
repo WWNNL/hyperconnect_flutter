@@ -37,6 +37,8 @@ class RawMdnsTransport implements MdnsTransport {
   final _controller = StreamController<MdnsDatagram>.broadcast();
   final Map<String, RawDatagramSocket> _ifaceSockets = {};
   final Map<String, StreamSubscription<RawSocketEvent>> _ifaceSubs = {};
+  RawDatagramSocket? _receiveSocket;
+  StreamSubscription<RawSocketEvent>? _receiveSub;
   RawDatagramSocket? _fallbackSocket;
   StreamSubscription<RawSocketEvent>? _fallbackSub;
   bool _closed = false;
@@ -113,6 +115,23 @@ class RawMdnsTransport implements MdnsTransport {
       }
       return;
     }
+    // Multicast packets only reach sockets bound to the wildcard address;
+    // a socket pinned to one interface's unicast IP silently misses them on
+    // macOS. Keep a wildcard receiver joined per interface, and keep the
+    // per-interface socket for sending and unicast QU responses.
+    if (_receiveSocket == null) {
+      final receiver = await _bind(InternetAddress.anyIPv4);
+      if (receiver != null) {
+        _receiveSocket = receiver;
+        _receiveSub = _listenSocket(receiver);
+      }
+    }
+    final receiver = _receiveSocket;
+    if (receiver != null) {
+      try {
+        receiver.joinMulticast(group, iface);
+      } catch (_) {}
+    }
     var socket = _ifaceSockets[iface.name];
     if (socket == null) {
       InternetAddress? local;
@@ -139,9 +158,11 @@ class RawMdnsTransport implements MdnsTransport {
       _ifaceSockets[iface.name] = socket;
       _ifaceSubs[iface.name] = _listenSocket(socket);
     }
-    try {
-      socket.joinMulticast(group, iface);
-    } catch (_) {}
+    if (receiver == null) {
+      try {
+        socket.joinMulticast(group, iface);
+      } catch (_) {}
+    }
   }
 
   @override
@@ -188,6 +209,14 @@ class RawMdnsTransport implements MdnsTransport {
       } catch (_) {}
     }
     _ifaceSockets.clear();
+    try {
+      await _receiveSub?.cancel();
+    } catch (_) {}
+    _receiveSub = null;
+    try {
+      _receiveSocket?.close();
+    } catch (_) {}
+    _receiveSocket = null;
     try {
       await _fallbackSub?.cancel();
     } catch (_) {}
